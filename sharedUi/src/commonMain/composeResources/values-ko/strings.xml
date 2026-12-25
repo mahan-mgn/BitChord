@@ -319,4 +319,12 @@
     <plurals name="library_item_count">
         <item quantity="other">%1$d개 항목</item>
     </plurals>
+    <string name="search_soundcloud_hint">SoundCloud 검색 또는 링크 붙여넣기</string>
+    <string name="search_soundcloud_empty">SoundCloud에서 트랙, 플레이리스트, 아티스트를 검색하거나 soundcloud.com 링크를 붙여넣으세요.</string>
+    <string name="search_soundcloud_no_results">SoundCloud에서 “%1$s”와 일치하는 항목이 없습니다.</string>
+    <string name="sign_in_soundcloud">SoundCloud에 로그인</string>
+    <string name="sign_in_with_soundcloud">SoundCloud로 로그인</string>
+    <string name="saved_to_soundcloud">SoundCloud에 저장됨</string>
+    <string name="library_sign_in_soundcloud_description">좋아요 표시한 트랙, 재생목록, 팔로잉 및 재생 기록을 보려면 SoundCloud 계정에 로그인하세요.</string>
+    <string name="mixes_none_soundcloud">아직 SoundCloud 스테이션이 없습니다. 로그인하거나 계속 감상하여 스테이션을 만들어 보세요.</string>
 </resources>

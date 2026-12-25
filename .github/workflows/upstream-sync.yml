@@ -1,0 +1,138 @@
+name: Upstream Sync (TeamBitChord/BitChord)
+
+on:
+  schedule:
+    # Check daily at 04:00 UTC for new TeamBitChord releases
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Specific upstream tag to sync (leave blank for latest release)
+        required: false
+        type: string
+      force_release:
+        description: Build and publish a release even if already up to date with upstream
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: upstream-sync-android
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Check & Merge Upstream
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.merge.outputs.should_release }}
+      tag: ${{ steps.merge.outputs.tag }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Check latest upstream release and merge
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          FORCE_RELEASE: ${{ inputs.force_release }}
+        run: |
+          set -euo pipefail
+
+          UPSTREAM_REPO="TeamBitChord/BitChord"
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG=$(curl -fsSL \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${UPSTREAM_REPO}/releases/latest" \
+              | jq -r '.tag_name // empty')
+          fi
+
+          if [ -z "$TAG" ]; then
+            echo "::error::Could not resolve latest release tag from ${UPSTREAM_REPO}."
+            exit 1
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Latest upstream tag: ${TAG}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git" 2>/dev/null || \
+            git remote set-url upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch upstream "refs/tags/${TAG}:refs/tags/upstream-${TAG}"
+
+          if git merge-base --is-ancestor "refs/tags/upstream-${TAG}" HEAD; then
+            echo "Already synced with upstream ${TAG}."
+            if [ "$FORCE_RELEASE" = "true" ]; then
+              echo "force_release=true: proceeding to build and publish ${TAG}."
+              echo "should_release=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          echo "Merging upstream ${TAG} into main..."
+          if git merge --no-ff --no-edit "refs/tags/upstream-${TAG}" -m "chore(sync): merge upstream ${TAG} (preserve SoundCloud & performance)"; then
+            git push origin main
+            echo "Merge succeeded and pushed to main."
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          else
+            CONFLICTS=$(git diff --name-only --diff-filter=U)
+            git merge --abort || true
+            echo "::warning::Merge conflict while syncing ${TAG}. No changes were pushed to main."
+            echo "$CONFLICTS"
+
+            TITLE="Upstream sync conflict: ${TAG}"
+            EXISTING=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"${TITLE}\" in:title" --json number --jq '.[0].number // empty')
+            BODY_FILE=$(mktemp)
+            {
+              echo "Automated merge of \`${UPSTREAM_REPO}\` **${TAG}** into \`main\` stopped because of merge conflicts."
+              echo ""
+              echo "Your \`main\` branch and existing app were **not modified**."
+              echo ""
+              echo "### Conflicting files"
+              echo '```'
+              echo "$CONFLICTS"
+              echo '```'
+              echo ""
+              echo "### How to resolve locally"
+              echo '```powershell'
+              echo "git fetch upstream tag ${TAG}"
+              echo "git merge ${TAG}"
+              echo "# Resolve conflicts keeping SoundCloud & performance changes"
+              echo "git commit"
+              echo "git push origin main"
+              echo '```'
+              echo "Then run the **Custom Signed Release (Android)** workflow (or re-run **Upstream Sync** with \`force_release=true\`)."
+            } > "$BODY_FILE"
+
+            if [ -z "$EXISTING" ]; then
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$BODY_FILE"
+            else
+              gh issue comment "$EXISTING" --repo "$GITHUB_REPOSITORY" --body-file "$BODY_FILE"
+            fi
+
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    name: Build & Publish Release
+    needs: sync
+    if: needs.sync.outputs.should_release == 'true'
+    uses: ./.github/workflows/custom-release.yml
+    with:
+      tag: ${{ needs.sync.outputs.tag }}
+    secrets: inherit

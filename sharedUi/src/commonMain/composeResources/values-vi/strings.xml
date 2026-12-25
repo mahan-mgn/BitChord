@@ -236,4 +236,12 @@
     <plurals name="library_item_count">
         <item quantity="other">%1$d mục</item>
     </plurals>
+    <string name="search_soundcloud_hint">Tìm kiếm SoundCloud hoặc dán liên kết</string>
+    <string name="search_soundcloud_empty">Tìm bản nhạc, danh sách phát và nghệ sĩ trên SoundCloud, hoặc dán liên kết soundcloud.com.</string>
+    <string name="search_soundcloud_no_results">Không có gì trên SoundCloud khớp với “%1$s”.</string>
+    <string name="sign_in_soundcloud">Đăng nhập SoundCloud</string>
+    <string name="sign_in_with_soundcloud">Đăng nhập bằng SoundCloud</string>
+    <string name="saved_to_soundcloud">Đã lưu vào SoundCloud</string>
+    <string name="library_sign_in_soundcloud_description">Đăng nhập tài khoản SoundCloud để xem các bản nhạc đã thích, danh sách phát, đang theo dõi và lịch sử nghe.</string>
+    <string name="mixes_none_soundcloud">Chưa có đài SoundCloud nào. Hãy đăng nhập hoặc tiếp tục nghe để tạo đài phát.</string>
 </resources>

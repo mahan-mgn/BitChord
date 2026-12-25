@@ -132,8 +132,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.music.bitchord.auth.DiscordLoginScreen
+import com.music.bitchord.auth.GoogleAccountSession
+import com.music.bitchord.auth.SoundCloudLoginScreen
 import com.music.bitchord.auth.SpotifyLoginScreen
 import com.music.bitchord.auth.WebSessionMode
+import com.music.bitchord.auth.YouTubeProfile
 import com.music.bitchord.auth.YtMusicLoginScreen
 import com.music.bitchord.data.AppUpdateChecker
 import com.music.bitchord.data.LocalMediaRepository
@@ -196,6 +199,19 @@ import com.music.bitchord.ui.screens.EqualizerScreen
 import com.music.bitchord.ui.screens.HistoryScreen
 import com.music.bitchord.ui.screens.LibraryReplayEntry
 import com.music.bitchord.ui.screens.libraryDeviceItems
+import com.music.bitchord.data.model.Account
+import com.music.bitchord.data.model.CatalogSource
+import com.music.bitchord.data.soundcloud.SOUNDCLOUD_ARTIST_PREFIX
+import com.music.bitchord.data.soundcloud.SOUNDCLOUD_GENRE_PREFIX
+import com.music.bitchord.data.soundcloud.SOUNDCLOUD_PLAYLIST_PREFIX
+import com.music.bitchord.data.soundcloud.SOUNDCLOUD_RELATED_PREFIX
+import com.music.bitchord.data.soundcloud.SoundCloudRepository
+import com.music.bitchord.data.soundcloud.SoundCloudResolved
+import com.music.bitchord.data.soundcloud.SoundCloudService
+import com.music.bitchord.ui.components.PillSegmentedControl
+import com.music.bitchord.ui.screens.SOUNDCLOUD_BROWSE_ID
+import com.music.bitchord.ui.screens.SoundCloudBehindTrackScreen
+import com.music.bitchord.ui.screens.SoundCloudLibraryScreen
 import com.music.bitchord.ui.screens.SPOTIFY_BROWSE_ID
 import com.music.bitchord.ui.screens.libraryLinks
 import com.music.bitchord.ui.screens.CACHE_FOLDER_BROWSE_ID
@@ -263,6 +279,7 @@ import com.music.bitchord.ui.components.ArtistPickerDialog
 import com.music.bitchord.ui.components.ConfirmationAlert
 import com.music.bitchord.ui.components.InfoAlert
 import com.music.bitchord.ui.components.DownloadManagerPage
+import com.music.bitchord.ui.components.AddSoundCloudTracksSheet
 import com.music.bitchord.ui.components.PlaylistPickerSheet
 import com.music.bitchord.ui.components.QueuePlaylistPicker
 import com.music.bitchord.ui.components.ReorderPlaylistPage
@@ -313,6 +330,7 @@ import com.music.bitchord.ui.components.SearchField
 import com.music.bitchord.sharedui.resources.Res as SharedRes
 import com.music.bitchord.sharedui.resources.search_hint
 import com.music.bitchord.sharedui.resources.search_addons_hint
+import com.music.bitchord.sharedui.resources.search_soundcloud_hint
 import com.music.bitchord.sharedui.resources.search_library_hint
 import com.music.bitchord.ui.components.TopBarDownloadButton
 import com.music.bitchord.ui.components.optimizedHazeEffect
@@ -402,6 +420,7 @@ import com.music.bitchord.data.canvas.keyColors
 import com.music.bitchord.ui.theme.SystemBarIcons
 import com.music.bitchord.ui.utils.guardSheetFromContentTouches
 import com.music.bitchord.ui.utils.rememberIosOverscrollFactory
+import com.music.bitchord.ui.performance.resolvePerformanceDisplayModeId
 import com.music.bitchord.ui.performance.resolvePerformanceRefreshRate
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -543,8 +562,11 @@ class MainActivity : AppCompatActivity() {
      * hardware limits, which is why Settings describes this as a preference.
      */
     private fun applyPerformanceMode(enabled: Boolean, refreshRate: Int, composeView: View) {
-        val supportedRefreshRate = composeView.display.resolvePerformanceRefreshRate(refreshRate)
+        val display = composeView.display
+        val supportedRefreshRate = display.resolvePerformanceRefreshRate(refreshRate)
+        val preferredModeId = if (enabled) display.resolvePerformanceDisplayModeId(supportedRefreshRate) else 0
         window.attributes = window.attributes.apply {
+            preferredDisplayModeId = preferredModeId
             preferredRefreshRate = if (enabled) supportedRefreshRate.toFloat() else 0f
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
@@ -611,9 +633,56 @@ private fun BitChordApp(
     // and the page is a sibling of the bar rather than a child.
     val navBarScroll = rememberFloatingTabBarScrollConnection()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val catalogSource by viewModel.catalogSource.collectAsStateWithLifecycle()
+    val isSoundCloudCatalog = catalogSource == CatalogSource.SOUNDCLOUD
+    val soundCloudOAuthToken by AppSettings.soundCloudOAuthToken.collectAsStateWithLifecycle()
+    val soundCloudSignedIn = soundCloudOAuthToken.isNotBlank()
+    val soundCloudSessionExpired by SoundCloudRepository.sessionExpired.collectAsStateWithLifecycle()
+    val soundCloudMe by viewModel.soundCloudMe.collectAsStateWithLifecycle()
+    LaunchedEffect(soundCloudSessionExpired) {
+        if (soundCloudSessionExpired) {
+            // Never auto-clear the saved SoundCloud session or WebView cookies;
+            // only an explicit Disconnect signs the user out.
+            SoundCloudRepository.clearSessionExpiredFlag()
+        }
+    }
+    val soundCloudOwnedPlaylists by viewModel.soundCloudOwnedPlaylists.collectAsStateWithLifecycle()
+    val soundCloudOwnedPlaylistIds by viewModel.soundCloudOwnedPlaylistIds.collectAsStateWithLifecycle()
+    val soundCloudHome by viewModel.soundCloudHome.collectAsStateWithLifecycle()
+    val selectedSoundCloudHomeChip by viewModel.selectedSoundCloudHomeChip.collectAsStateWithLifecycle()
+    val soundCloudHomeChipFeed by viewModel.soundCloudHomeChipFeed.collectAsStateWithLifecycle()
+    val soundCloudHomeLoadingMore by viewModel.soundCloudHomeLoadingMore.collectAsStateWithLifecycle()
+    val soundCloudHomeChipLoadingMore by viewModel.soundCloudHomeChipLoadingMore.collectAsStateWithLifecycle()
+    val soundCloudExplore by viewModel.soundCloudExplore.collectAsStateWithLifecycle()
+    val soundCloudMixes by viewModel.soundCloudMixes.collectAsStateWithLifecycle()
+    val soundCloudLibrary by viewModel.soundCloudLibrary.collectAsStateWithLifecycle()
+    val soundCloudRefreshing by viewModel.soundCloudRefreshing.collectAsStateWithLifecycle()
+    val soundCloudFilter by viewModel.soundCloudFilter.collectAsStateWithLifecycle()
+    val soundCloudSearchLoadingMore by viewModel.soundCloudSearchLoadingMore.collectAsStateWithLifecycle()
+
+    LaunchedEffect(catalogSource, soundCloudSignedIn) {
+        val curSearch = viewModel.searchSource.value
+        if (catalogSource == CatalogSource.SOUNDCLOUD && curSearch == SearchSource.YOUTUBE) {
+            viewModel.setSearchSource(SearchSource.SOUNDCLOUD)
+        } else if (catalogSource == CatalogSource.YOUTUBE_MUSIC && curSearch == SearchSource.SOUNDCLOUD) {
+            viewModel.setSearchSource(SearchSource.YOUTUBE)
+        }
+        if (catalogSource == CatalogSource.SOUNDCLOUD && soundCloudSignedIn) {
+            viewModel.ensureSoundCloudSession()
+        }
+    }
+
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        if (soundCloudSignedIn) {
+            viewModel.ensureSoundCloudSession()
+        }
+    }
+
     // Explore loads the first time it's shown, not at launch beside Home.
-    LaunchedEffect(selectedTab) {
-        if (selectedTab == TAB_EXPLORE) viewModel.onExploreShown()
+    LaunchedEffect(selectedTab, catalogSource) {
+        if (selectedTab == TAB_EXPLORE) {
+            if (isSoundCloudCatalog) viewModel.onSoundCloudExploreShown() else viewModel.onExploreShown()
+        }
     }
     /**
      * Whether the player's sheet is up. The player is always a full-screen
@@ -746,6 +815,8 @@ private fun BitChordApp(
     // after it.
     var showDiscordLogin by remember { mutableStateOf(false) }
     var showSpotifyLogin by remember { mutableStateOf(false) }
+    var showSoundCloudLogin by remember { mutableStateOf(false) }
+    var showSoundCloudAccountSheet by remember { mutableStateOf(false) }
     var discordDialog by remember { mutableStateOf<DiscordDialog?>(null) }
     var songActions by remember { mutableStateOf<Song?>(null) }
     var showLyricsOffset by remember { mutableStateOf(false) }
@@ -837,6 +908,8 @@ private fun BitChordApp(
     var browseMenuAnchor by remember { mutableStateOf<Rect?>(null) }
     /** Rename asked for from the menu, which hands it on to a sheet holding only the form. */
     var browseRenameInSheet by remember { mutableStateOf(false) }
+    /** Owned SoundCloud playlist currently open in the batch track-adder sheet. */
+    var addSoundCloudTracksTarget by remember { mutableStateOf<UserPlaylist?>(null) }
     /** The playlist being rearranged, or null when the reorder page is shut. */
     var reorderTarget by remember { mutableStateOf<UserPlaylist?>(null) }
     /** Its entries as YouTube has them now — fetched fresh when the sheet opens. */
@@ -978,11 +1051,14 @@ private fun BitChordApp(
     val mixesState by viewModel.mixes.collectAsStateWithLifecycle()
     val selectedMoodGenre by viewModel.selectedMoodGenre.collectAsStateWithLifecycle()
     val moodGenreShelves by viewModel.moodGenreShelves.collectAsStateWithLifecycle()
+    val moodGenreLoadingMore by viewModel.moodGenreLoadingMore.collectAsStateWithLifecycle()
+    val detailLoadingMore by viewModel.detailLoadingMore.collectAsStateWithLifecycle()
     val libraryState by viewModel.library.collectAsStateWithLifecycle()
     val filter by viewModel.filter.collectAsStateWithLifecycle()
     val searchSource by viewModel.searchSource.collectAsStateWithLifecycle()
     val libraryResults by viewModel.libraryResults.collectAsStateWithLifecycle()
     val addonResults by viewModel.addonResults.collectAsStateWithLifecycle()
+    val soundCloudResults by viewModel.soundCloudResults.collectAsStateWithLifecycle()
     val addonCeiling = collectAddonCeiling()
     val signedIn by viewModel.signedIn.collectAsStateWithLifecycle()
     val incomingJamInvite by JamInviteLink.pending.collectAsStateWithLifecycle()
@@ -1073,14 +1149,28 @@ private fun BitChordApp(
         val uri = song.localUri
         when {
             // Device files and downloaded non-YouTube sources use the offline liked list.
-            song.usesDeviceLikes(signedIn) ->
+            song.usesDeviceLikes(
+                if (SoundCloudService.isSoundCloudTrack(song.videoId)) soundCloudSignedIn else signedIn,
+            ) ->
                 if (uri != null && uri in offlineLiked) LikeStatus.LIKE else LikeStatus.INDIFFERENT
             else -> likeStatuses[song.videoId] ?: LikeStatus.INDIFFERENT
         }
     }
     val toggleLikeOf: (Song) -> Unit = { song ->
-        // YouTube downloads retain their account identity.
-        if (song.usesDeviceLikes(signedIn)) OfflinePlaylists.toggleLike(song) else viewModel.toggleLike(song.videoId)
+        when {
+            song.usesDeviceLikes(
+                if (SoundCloudService.isSoundCloudTrack(song.videoId)) soundCloudSignedIn else signedIn,
+            ) -> OfflinePlaylists.toggleLike(song)
+            SoundCloudService.isSoundCloudTrack(song.videoId) -> {
+                if (soundCloudSignedIn) {
+                    viewModel.toggleLike(song.videoId)
+                } else {
+                    Toast.makeText(context, R.string.soundcloud_sign_in_required, Toast.LENGTH_SHORT).show()
+                    showSoundCloudLogin = true
+                }
+            }
+            else -> viewModel.toggleLike(song.videoId)
+        }
     }
     // Which tracks are being held on YouTube's own upload, so the player's menu
     // offers the way back out of a revert rather than the revert again.
@@ -1328,6 +1418,7 @@ private fun BitChordApp(
     val libraryPull = rememberPullToRefreshState()
     val mixesPull = rememberPullToRefreshState()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
+    val activeRefreshing = if (isSoundCloudCatalog) soundCloudRefreshing else refreshing
     val currentFeed = when {
         route != null || detail != null -> null
         selectedTab == TAB_HOME -> MainViewModel.Feed.HOME
@@ -1338,16 +1429,26 @@ private fun BitChordApp(
     }
     // The lead shelf is listening history, so opening Home after playing
     // something is exactly when it needs re-fetching.
-    LaunchedEffect(currentFeed) {
-        if (currentFeed == MainViewModel.Feed.HOME) viewModel.onHomeShown()
-        // Likewise for Library: a playlist created or a song liked since it
-        // was last fetched is a change to exactly this page.
-        if (currentFeed == MainViewModel.Feed.LIBRARY) viewModel.onLibraryShown()
+    LaunchedEffect(currentFeed, catalogSource, soundCloudSignedIn) {
+        if (isSoundCloudCatalog) {
+            when (currentFeed) {
+                MainViewModel.Feed.HOME -> viewModel.onSoundCloudHomeShown()
+                MainViewModel.Feed.EXPLORE -> viewModel.onSoundCloudExploreShown()
+                MainViewModel.Feed.MIXES -> viewModel.onSoundCloudMixesShown()
+                MainViewModel.Feed.LIBRARY -> viewModel.onSoundCloudLibraryShown()
+                null -> Unit
+            }
+        } else {
+            if (currentFeed == MainViewModel.Feed.HOME) viewModel.onHomeShown()
+            // Likewise for Library: a playlist created or a song liked since it
+            // was last fetched is a change to exactly this page.
+            if (currentFeed == MainViewModel.Feed.LIBRARY) viewModel.onLibraryShown()
+        }
     }
     // Keyed on the account too: the mixes are one listener's, and a sign-in
     // or switch while the page is open is a different set of them.
-    LaunchedEffect(currentFeed, signedIn, account) {
-        if (currentFeed == MainViewModel.Feed.MIXES) viewModel.onMixesShown()
+    LaunchedEffect(currentFeed, signedIn, account, catalogSource) {
+        if (!isSoundCloudCatalog && currentFeed == MainViewModel.Feed.MIXES) viewModel.onMixesShown()
     }
 
     val currentPull = when (currentFeed) {
@@ -2201,6 +2302,57 @@ private fun BitChordApp(
                     viewModel.searchFor(request.query)
                 }
             }
+            is LinkRequest.SoundCloudUrl -> {
+                val resolved = runCatching { SoundCloudService.resolveUrl(request.url) }.getOrNull()
+                when (resolved) {
+                    is SoundCloudResolved.Track -> {
+                        val song = resolved.track.toSong()
+                        val seekMs = SoundCloudService.parseTimestampMs(request.url)
+                        playRadio(
+                            song,
+                            QueueSource(sharedLinkLabel, PlaybackSourceType.SHARED_LINK, song.videoId),
+                        )
+                        if (seekMs != null && seekMs > 0L) {
+                            launch {
+                                repeat(40) {
+                                    delay(200)
+                                    if (session.currentMediaItem?.mediaId == song.videoId && session.duration > 0L) {
+                                        session.seekTo(seekMs.coerceAtMost(session.duration))
+                                        return@launch
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    is SoundCloudResolved.Playlist -> {
+                        val pl = resolved.playlist
+                        dismissPlayer()
+                        viewModel.openDetail(
+                            browseId = SOUNDCLOUD_PLAYLIST_PREFIX + pl.id,
+                            title = pl.title,
+                            subtitle = pl.owner ?: "SoundCloud",
+                            thumbnailUrl = pl.artworkUrl,
+                            type = if (pl.isAlbum) BrowseType.ALBUM else BrowseType.PLAYLIST,
+                        )
+                    }
+                    is SoundCloudResolved.User -> {
+                        val u = resolved.user
+                        dismissPlayer()
+                        viewModel.openDetail(
+                            browseId = SOUNDCLOUD_ARTIST_PREFIX + u.id,
+                            title = u.name,
+                            subtitle = context.getString(R.string.artist),
+                            thumbnailUrl = u.avatarUrl,
+                            type = BrowseType.ARTIST,
+                        )
+                    }
+                    null -> Toast.makeText(
+                        context,
+                        context.getString(R.string.couldnt_open_link),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
             // "Play music", nothing named. The playback service restores its
             // bounded queue before the controller connects, so this resumes
             // both a live session and one recovered after process death.
@@ -2262,12 +2414,17 @@ private fun BitChordApp(
      */
     val shelfSong: (ShelfItem) -> Song? = { item ->
         item.videoId?.let { videoId ->
+            SoundCloudService.extractTrackId(videoId)?.let { tid ->
+                SoundCloudService.cachedTrack(tid)?.toSong()?.let { return@let it }
+            }
             Song(
                 videoId = videoId,
                 title = item.title,
-                artist = InnertubeParser.artistFromSubtitle(item.subtitle),
+                artist = item.artist?.takeIf { it.isNotBlank() }
+                    ?: InnertubeParser.artistFromSubtitle(item.subtitle),
                 thumbnailUrl = item.thumbnailUrl,
                 isVideo = item.isVideo,
+                sourceQuality = if (item.isPreview) "PREVIEW" else null,
             )
         }
     }
@@ -2400,6 +2557,10 @@ private fun BitChordApp(
         item.browseId?.let { id ->
             if (id == SPOTIFY_BROWSE_ID) {
                 navigator.push(AppRoute.Spotify)
+                return@let
+            }
+            if (id == SOUNDCLOUD_BROWSE_ID) {
+                navigator.push(AppRoute.SoundCloud)
                 return@let
             }
             if ((id == "local:all" || id == "local:downloads") && !LocalMediaRepository.hasStoragePermission(context)) {
@@ -2642,8 +2803,9 @@ private fun BitChordApp(
     val appleArtVersion by AppleArtistArtRepository.updates.collectAsStateWithLifecycle()
     val disableArtistVideo by AppSettings.disableArtistVideo.collectAsStateWithLifecycle()
     val detailApple = remember(topDetail?.browseId, topDetail?.type, appleArtVersion) {
-        topDetail?.takeIf { it.type == BrowseType.ARTIST }
-            ?.let { AppleArtistArtRepository.cached(it.browseId) }
+        topDetail?.takeIf {
+            it.type == BrowseType.ARTIST && !it.browseId.startsWith(SOUNDCLOUD_ARTIST_PREFIX)
+        }?.let { AppleArtistArtRepository.cached(it.browseId) }
     }
     val detailPalette = rememberArtworkPalette(
         imageUrl = detailApple?.heroUrl ?: topDetail?.thumbnailUrl,
@@ -2834,7 +2996,7 @@ private fun BitChordApp(
             queuePresentationPending = player.queuePresentationPending,
             shuffleEnabled = shuffleEnabled,
             autoplayEnabled = autoplayEnabled,
-            signedIn = signedIn,
+            signedIn = if (SoundCloudService.isSoundCloudTrack(song.videoId)) soundCloudSignedIn else signedIn,
             likeStatus = likeStatusOf(song),
             onToggleLike = { toggleLikeOf(song) },
             // The service owns both the queue and the Shuffle state. Keeping
@@ -3137,6 +3299,10 @@ private fun BitChordApp(
         // and Box are, this page area inlined into BitChordApp put its bytecode
         // past the JVM's 64KB method limit ("Method too large") under Kotlin 2.4.
         Isolated {
+            // While Onboarding sits stationary on screen, skip composing and
+            // drawing the full app behind it; mount immediately as it begins
+            // sliding out so the dismiss transition still reveals Home cleanly.
+            if (onboardingShown.currentState && onboardingShown.targetState) return@Isolated
             Row(
                 Modifier
                     .fillMaxSize()
@@ -3323,6 +3489,90 @@ private fun BitChordApp(
                                     onOpenTokenSetup = { showSpotifyCanvasAuth = true },
                                     contentPadding = listPadding,
                                 )
+                            } else if (pageRoute is AppRoute.SoundCloudBehindTrack) {
+                                val behindRoute = pageRoute
+                                SoundCloudBehindTrackScreen(
+                                    trackId = behindRoute.trackId,
+                                    fallbackTitle = behindRoute.fallbackTitle,
+                                    currentVideoId = player.song?.videoId,
+                                    onPlayTrack = { trackSong ->
+                                        playFrom(
+                                            listOf(trackSong),
+                                            0,
+                                            QueueSource(trackSong.title, PlaybackSourceType.BROWSE, trackSong.videoId),
+                                            fullQueue = true,
+                                        )
+                                    },
+                                    onPlayRelated = { songs, index ->
+                                        playFrom(
+                                            songs,
+                                            index,
+                                            QueueSource(
+                                                "Related to ${behindRoute.fallbackTitle ?: "Track"}",
+                                                PlaybackSourceType.BROWSE,
+                                                SOUNDCLOUD_RELATED_PREFIX + behindRoute.trackId,
+                                            ),
+                                        )
+                                    },
+                                    onStartRadio = { trackSong -> startRadio(trackSong) },
+                                    onOpenArtist = { artistId, title, subtitle, artworkUrl ->
+                                        viewModel.openDetail(
+                                            browseId = com.music.bitchord.data.soundcloud.SOUNDCLOUD_ARTIST_PREFIX + artistId,
+                                            title = title,
+                                            subtitle = subtitle,
+                                            thumbnailUrl = artworkUrl,
+                                            type = BrowseType.ARTIST,
+                                        )
+                                    },
+                                    onOpenRelated = { relTrackId, title, artist ->
+                                        viewModel.openDetail(
+                                            browseId = SOUNDCLOUD_RELATED_PREFIX + relTrackId,
+                                            title = "Related to $title",
+                                            subtitle = artist.ifBlank { "SoundCloud" },
+                                            thumbnailUrl = null,
+                                            type = BrowseType.PLAYLIST,
+                                        )
+                                    },
+                                    onSeekCurrentTrack = { posMs ->
+                                        controller?.seekTo(posMs)
+                                    },
+                                    onSearchTag = { tag ->
+                                        navigator.clear()
+                                        viewModel.setSearchSource(SearchSource.SOUNDCLOUD)
+                                        viewModel.searchFor(tag)
+                                        selectedTab = TAB_SEARCH
+                                    },
+                                    onRequireSignIn = { showSoundCloudLogin = true },
+                                    contentPadding = listPadding,
+                                )
+                            } else if (pageRoute == AppRoute.SoundCloud) {
+                                SoundCloudLibraryScreen(
+                                    onOpenPlaylist = { playlistId, title, subtitle, artworkUrl ->
+                                        viewModel.openDetail(
+                                            browseId = SOUNDCLOUD_PLAYLIST_PREFIX + playlistId,
+                                            title = title,
+                                            subtitle = subtitle,
+                                            thumbnailUrl = artworkUrl,
+                                            type = BrowseType.PLAYLIST,
+                                        )
+                                    },
+                                    onOpenArtist = { artistId, title, subtitle, artworkUrl ->
+                                        viewModel.openDetail(
+                                            browseId = com.music.bitchord.data.soundcloud.SOUNDCLOUD_ARTIST_PREFIX + artistId,
+                                            title = title,
+                                            subtitle = subtitle,
+                                            thumbnailUrl = artworkUrl,
+                                            type = BrowseType.ARTIST,
+                                        )
+                                    },
+                                    onOpenLogin = { showSoundCloudLogin = true },
+                                    onSwitchPrimary = {
+                                        viewModel.setCatalogSource(CatalogSource.SOUNDCLOUD)
+                                        navigator.clear()
+                                        selectedTab = TAB_HOME
+                                    },
+                                    contentPadding = listPadding,
+                                )
                             } else if (pageRoute == AppRoute.Discord) {
                                 DiscordScreen(
                                     song = player.song,
@@ -3351,6 +3601,7 @@ private fun BitChordApp(
                                     onOpenResonanceLogin = { showResonanceLogin = true },
                                     onOpenDiscord = { navigator.push(AppRoute.Discord) },
                                     onOpenSpotify = { navigator.push(AppRoute.Spotify) },
+                                    onOpenSoundCloud = { navigator.push(AppRoute.SoundCloud) },
                                     contentPadding = listPadding,
                                 )
                             } else if (pageRoute == AppRoute.Sources) {
@@ -3648,7 +3899,10 @@ private fun BitChordApp(
                                     // Saving is an account action, so it isn't offered to a
                                     // guest at all — same as the like and add-to-playlist rows
                                     // in the track menu.
-                                    onToggleLibrary = if (signedIn) {
+                                    onToggleLibrary = if (
+                                        signedIn ||
+                                        (page.browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX) && soundCloudSignedIn)
+                                    ) {
                                         { viewModel.toggleLibrary(page.browseId) }
                                     } else {
                                         null
@@ -3656,14 +3910,20 @@ private fun BitChordApp(
                                     // Same rule for the artist page's subscribe circle:
                                     // a channel subscription is the account's, so a
                                     // guest is never shown the button.
-                                    onToggleSubscription = if (signedIn) {
+                                    onToggleSubscription = if (
+                                        signedIn ||
+                                        (page.browseId.startsWith(SOUNDCLOUD_ARTIST_PREFIX) && soundCloudSignedIn)
+                                    ) {
                                         { viewModel.toggleSubscription(page.browseId) }
                                     } else {
                                         null
                                     },
                                     releaseLibrary = releaseLibrary,
                                     onLoadReleaseLibrary = viewModel::loadReleaseLibrary,
-                                    onToggleReleaseLibrary = if (signedIn) {
+                                    onToggleReleaseLibrary = if (
+                                        signedIn ||
+                                        (page.browseId.startsWith(SOUNDCLOUD_ARTIST_PREFIX) && soundCloudSignedIn)
+                                    ) {
                                         viewModel::toggleReleaseLibrary
                                     } else {
                                         null
@@ -3671,6 +3931,10 @@ private fun BitChordApp(
                                     songSort = songSort,
                                     folder = folder,
                                     contentPadding = listPadding,
+                                    loadingMore = page.browseId in detailLoadingMore,
+                                    onLoadMore = if (page.continuation?.startsWith("sc:") == true) {
+                                        { viewModel.loadMoreDetail(page.browseId) }
+                                    } else null,
                                     reorder = if (reordering != null) {
                                         { palette ->
                                             ReorderPlaylistPage(
@@ -3701,78 +3965,160 @@ private fun BitChordApp(
                                         null
                                     },
                                 )
-                            } else when ((destination as? AppDestination.Tab)?.index ?: selectedTab) {
-                                TAB_HOME -> HomeScreen(
-                                    state = if (selectedHomeChip != null) visibleHomeChipFeed else visibleHomeState,
-                                    listState = homeListState,
-                                    currentSong = player.song,
-                                    isPlaying = player.isPlaying,
-                                    title = stringResource(R.string.listen_now),
-                                    signedIn = signedIn,
-                                    onSignIn = { webSession = WebSessionMode.SIGN_IN },
-                                    onItemClick = { item, shelfTitle ->
-                                        val song = shelfSong(item)
-                                        // Hoisted because ShelfItem lives in :shared, and
-                                        // Kotlin will not smart-cast a public nullable
-                                        // property declared in another module.
-                                        val browseId = item.browseId
-                                        when {
-                                            song != null -> playRadio(
-                                                song,
-                                                QueueSource(shelfTitle, PlaybackSourceType.HOME),
+                            } else run {
+                                val catalogSwitcher: @Composable () -> Unit = {
+                                    PillSegmentedControl(
+                                        options = listOf(
+                                            stringResource(R.string.search_source_youtube),
+                                            stringResource(R.string.soundcloud),
+                                        ),
+                                        selectedIndex = if (isSoundCloudCatalog) 1 else 0,
+                                        onSelect = { index ->
+                                            viewModel.setCatalogSource(
+                                                if (index == 1) CatalogSource.SOUNDCLOUD else CatalogSource.YOUTUBE_MUSIC,
                                             )
-                                            browseId != null -> viewModel.openDetail(
-                                                browseId = browseId,
-                                                title = item.title,
-                                                subtitle = item.subtitle,
-                                                thumbnailUrl = item.thumbnailUrl,
-                                            )
-                                        }
-                                    },
-                                    onItemLongPress = onShelfLongPress,
-                                    onRetry = {
-                                        selectedHomeChip?.let(viewModel::selectHomeChip) ?: viewModel.loadHome()
-                                    },
-                                    refreshing = MainViewModel.Feed.HOME in refreshing,
-                                    onRefresh = { viewModel.refresh(MainViewModel.Feed.HOME) },
-                                    pullState = homePull,
-                                    contentPadding = listPadding,
-                                    onLoadMore = if (selectedHomeChip != null) viewModel::loadMoreHomeChip else viewModel::loadMoreHome,
-                                    loadingMore = if (selectedHomeChip != null) homeChipLoadingMore else homeLoadingMore,
-                                    chips = homeChips,
-                                    selectedChip = selectedHomeChip,
-                                    onChipSelect = if (hideHomeChips) null else { chip ->
-                                        viewModel.selectHomeChip(chip)
-                                        // The chip row is at the head of the feed; a new feed starts there.
-                                        scope.launch { homeListState.scrollToItem(0) }
-                                    },
-                                    recentlyPlayedLoading = homeRecentlyPlayedLoading && !hideRecents,
-                                    topPicks = topPicks,
-                                    topPicksLoading = topPicksLoading,
-                                    listenerName = account?.name,
-                                    // Neither shelf is drawn without its callback.
-                                    onTopPickClick = openTopPick.takeUnless { hideTopPicks },
-                                    onMoodClick = playMood.takeUnless { hideHomeMoods },
-                                    onMoodsShowAll = { navigator.push(AppRoute.Moods) },
-                                    // Nothing on Home is seen while the greeting covers it.
-                                    artworkMotion = artworkMotion,
-                                    replayYear = replayYearBadge,
-                                    homeLayout = homeLayout,
-                                    onSantaCapTap = playChristmas,
-                                    onTopPickLongPress = { pick ->
-                                        pick.browseId?.let { browseId ->
-                                            onShelfLongPress(
-                                                ShelfItem(
-                                                    title = pick.title,
-                                                    subtitle = pick.artistName.orEmpty(),
-                                                    thumbnailUrl = pick.images.firstOrNull(),
-                                                    videoId = null,
+                                        },
+                                    )
+                                }
+                                when ((destination as? AppDestination.Tab)?.index ?: selectedTab) {
+                                TAB_HOME -> if (isSoundCloudCatalog) {
+                                    HomeScreen(
+                                        state = if (selectedSoundCloudHomeChip != null) soundCloudHomeChipFeed else soundCloudHome,
+                                        listState = homeListState,
+                                        currentSong = player.song,
+                                        isPlaying = player.isPlaying,
+                                        title = stringResource(R.string.listen_now),
+                                        signedIn = soundCloudSignedIn,
+                                        onSignIn = { showSoundCloudLogin = true },
+                                        onItemClick = { item, shelfTitle ->
+                                            val song = shelfSong(item)
+                                            val browseId = item.browseId
+                                            when {
+                                                song != null -> playRadio(
+                                                    song,
+                                                    QueueSource(shelfTitle, PlaybackSourceType.HOME),
+                                                )
+                                                browseId != null -> viewModel.openDetail(
                                                     browseId = browseId,
-                                                ),
-                                            )
-                                        }
-                                    },
-                                )
+                                                    title = item.title,
+                                                    subtitle = item.subtitle,
+                                                    thumbnailUrl = item.thumbnailUrl,
+                                                )
+                                            }
+                                        },
+                                        onItemLongPress = onShelfLongPress,
+                                        onRetry = {
+                                            selectedSoundCloudHomeChip?.let(viewModel::selectSoundCloudHomeChip)
+                                                ?: viewModel.loadSoundCloudHome()
+                                        },
+                                        refreshing = MainViewModel.Feed.HOME in soundCloudRefreshing,
+                                        onRefresh = { viewModel.refreshSoundCloud(MainViewModel.Feed.HOME) },
+                                        pullState = homePull,
+                                        contentPadding = listPadding,
+                                        onLoadMore = {
+                                            if (selectedSoundCloudHomeChip == null) {
+                                                viewModel.loadMoreSoundCloudHome()
+                                            } else {
+                                                viewModel.loadMoreSoundCloudHomeChip()
+                                            }
+                                        },
+                                        loadingMore = if (selectedSoundCloudHomeChip == null) {
+                                            soundCloudHomeLoadingMore
+                                        } else {
+                                            soundCloudHomeChipLoadingMore
+                                        },
+                                        chips = if (hideHomeChips) emptyList() else viewModel.soundCloudHomeChips,
+                                        selectedChip = selectedSoundCloudHomeChip,
+                                        onChipSelect = if (hideHomeChips) null else { chip ->
+                                            viewModel.selectSoundCloudHomeChip(chip)
+                                            scope.launch { homeListState.scrollToItem(0) }
+                                        },
+                                        recentlyPlayedLoading = false,
+                                        topPicks = null,
+                                        topPicksLoading = false,
+                                        listenerName = soundCloudMe?.name,
+                                        onTopPickClick = null,
+                                        onMoodClick = null,
+                                        artworkMotion = artworkMotion,
+                                        replayYear = null,
+                                        homeLayout = homeLayout,
+                                        soundCloudMode = true,
+                                        sourceSwitcher = catalogSwitcher,
+                                    )
+                                } else {
+                                    HomeScreen(
+                                        state = if (selectedHomeChip != null) visibleHomeChipFeed else visibleHomeState,
+                                        listState = homeListState,
+                                        currentSong = player.song,
+                                        isPlaying = player.isPlaying,
+                                        title = stringResource(R.string.listen_now),
+                                        signedIn = signedIn,
+                                        onSignIn = { webSession = WebSessionMode.SIGN_IN },
+                                        onItemClick = { item, shelfTitle ->
+                                            val song = shelfSong(item)
+                                            // Hoisted because ShelfItem lives in :shared, and
+                                            // Kotlin will not smart-cast a public nullable
+                                            // property declared in another module.
+                                            val browseId = item.browseId
+                                            when {
+                                                song != null -> playRadio(
+                                                    song,
+                                                    QueueSource(shelfTitle, PlaybackSourceType.HOME),
+                                                )
+                                                browseId != null -> viewModel.openDetail(
+                                                    browseId = browseId,
+                                                    title = item.title,
+                                                    subtitle = item.subtitle,
+                                                    thumbnailUrl = item.thumbnailUrl,
+                                                )
+                                            }
+                                        },
+                                        onItemLongPress = onShelfLongPress,
+                                        onRetry = {
+                                            selectedHomeChip?.let(viewModel::selectHomeChip) ?: viewModel.loadHome()
+                                        },
+                                        refreshing = MainViewModel.Feed.HOME in refreshing,
+                                        onRefresh = { viewModel.refresh(MainViewModel.Feed.HOME) },
+                                        pullState = homePull,
+                                        contentPadding = listPadding,
+                                        onLoadMore = if (selectedHomeChip != null) viewModel::loadMoreHomeChip else viewModel::loadMoreHome,
+                                        loadingMore = if (selectedHomeChip != null) homeChipLoadingMore else homeLoadingMore,
+                                        chips = homeChips,
+                                        selectedChip = selectedHomeChip,
+                                        onChipSelect = if (hideHomeChips) null else { chip ->
+                                            viewModel.selectHomeChip(chip)
+                                            // The chip row is at the head of the feed; a new feed starts there.
+                                            scope.launch { homeListState.scrollToItem(0) }
+                                        },
+                                        recentlyPlayedLoading = homeRecentlyPlayedLoading && !hideRecents,
+                                        topPicks = topPicks,
+                                        topPicksLoading = topPicksLoading,
+                                        listenerName = account?.name,
+                                        // Neither shelf is drawn without its callback.
+                                        onTopPickClick = openTopPick.takeUnless { hideTopPicks },
+                                        onMoodClick = playMood.takeUnless { hideHomeMoods },
+                                        onMoodsShowAll = { navigator.push(AppRoute.Moods) },
+                                        // Nothing on Home is seen while the greeting covers it.
+                                        artworkMotion = artworkMotion,
+                                        replayYear = replayYearBadge,
+                                        homeLayout = homeLayout,
+                                        onSantaCapTap = playChristmas,
+                                        onTopPickLongPress = { pick ->
+                                            pick.browseId?.let { browseId ->
+                                                onShelfLongPress(
+                                                    ShelfItem(
+                                                        title = pick.title,
+                                                        subtitle = pick.artistName.orEmpty(),
+                                                        thumbnailUrl = pick.images.firstOrNull(),
+                                                        videoId = null,
+                                                        browseId = browseId,
+                                                    ),
+                                                )
+                                            }
+                                        },
+                                        sourceSwitcher = catalogSwitcher,
+                                    )
+                                }
                                 TAB_EXPLORE -> selectedMoodGenre?.let { category ->
                                     MoodGenrePlaylistsScreen(
                                         title = category.title,
@@ -3805,16 +4151,35 @@ private fun BitChordApp(
                                         },
                                         onRetry = { viewModel.openMoodGenre(category) },
                                         contentPadding = listPadding,
+                                        onLoadMore = if (category.browseId.startsWith(SOUNDCLOUD_GENRE_PREFIX)) {
+                                            viewModel::loadMoreMoodGenre
+                                        } else null,
+                                        loadingMore = if (category.browseId.startsWith(SOUNDCLOUD_GENRE_PREFIX)) {
+                                            moodGenreLoadingMore
+                                        } else false,
                                     )
                                 } ?: ExploreScreen(
-                                    state = exploreState,
+                                    state = if (isSoundCloudCatalog) soundCloudExplore else exploreState,
                                     listState = exploreListState,
                                     onCategoryClick = viewModel::openMoodGenre,
-                                    onRetry = viewModel::loadExplore,
-                                    refreshing = MainViewModel.Feed.EXPLORE in refreshing,
-                                    onRefresh = { viewModel.refresh(MainViewModel.Feed.EXPLORE) },
+                                    onRetry = {
+                                        if (isSoundCloudCatalog) viewModel.loadSoundCloudExplore() else viewModel.loadExplore()
+                                    },
+                                    refreshing = if (isSoundCloudCatalog) {
+                                        MainViewModel.Feed.EXPLORE in soundCloudRefreshing
+                                    } else {
+                                        MainViewModel.Feed.EXPLORE in refreshing
+                                    },
+                                    onRefresh = {
+                                        if (isSoundCloudCatalog) {
+                                            viewModel.refreshSoundCloud(MainViewModel.Feed.EXPLORE)
+                                        } else {
+                                            viewModel.refresh(MainViewModel.Feed.EXPLORE)
+                                        }
+                                    },
                                     pullState = explorePull,
                                     contentPadding = listPadding,
+                                    sourceSwitcher = catalogSwitcher,
                                 )
                                 TAB_SEARCH -> SearchScreen(
                                     query = query,
@@ -3956,6 +4321,7 @@ private fun BitChordApp(
                                                 stringResource(R.string.search_source_youtube),
                                                 stringResource(R.string.library),
                                                 stringResource(R.string.search_source_addons),
+                                                stringResource(R.string.search_source_soundcloud),
                                             ),
                                             selectedIndex = searchSource.ordinal,
                                             onSelect = { index -> onSearchSourceChange(SearchSource.entries[index]) },
@@ -3965,6 +4331,12 @@ private fun BitChordApp(
                                     libraryResults = libraryResults,
                                     searchingAddons = searchSource == SearchSource.ADDONS,
                                     addonResults = addonResults,
+                                    searchingSoundCloud = searchSource == SearchSource.SOUNDCLOUD,
+                                    soundCloudResults = soundCloudResults,
+                                    soundCloudFilter = soundCloudFilter,
+                                    onSoundCloudFilterChange = viewModel::onSoundCloudFilterChange,
+                                    soundCloudLoadingMore = soundCloudSearchLoadingMore,
+                                    onSoundCloudLoadMore = viewModel::loadMoreSoundCloudSearchResults,
                                     isBlocked = { song ->
                                         val configId = SourceRegistry.parseTrackKey(song.videoId)?.first
                                         !SourceRegistry.permitsForPlayback(configId, addonCeiling)
@@ -4001,8 +4373,8 @@ private fun BitChordApp(
                                 )
                                 TAB_RADIO -> MixesScreen(
                                     title = radioLabel,
-                                    state = mixesState,
-                                    signedIn = signedIn,
+                                    state = if (isSoundCloudCatalog) soundCloudMixes else mixesState,
+                                    signedIn = if (isSoundCloudCatalog) soundCloudSignedIn else signedIn,
                                     listState = mixesListState,
                                     // A mix opens as the playlist it is, as its card
                                     // does on Home and in the web player.
@@ -4017,16 +4389,33 @@ private fun BitChordApp(
                                         }
                                     },
                                     onItemLongPress = onShelfLongPress,
-                                    onRetry = viewModel::loadMixes,
-                                    onSignIn = { webSession = WebSessionMode.SIGN_IN },
-                                    refreshing = MainViewModel.Feed.MIXES in refreshing,
-                                    onRefresh = { viewModel.refresh(MainViewModel.Feed.MIXES) },
+                                    onRetry = {
+                                        if (isSoundCloudCatalog) viewModel.loadSoundCloudMixes() else viewModel.loadMixes()
+                                    },
+                                    onSignIn = {
+                                        if (isSoundCloudCatalog) showSoundCloudLogin = true else webSession = WebSessionMode.SIGN_IN
+                                    },
+                                    refreshing = if (isSoundCloudCatalog) {
+                                        MainViewModel.Feed.MIXES in soundCloudRefreshing
+                                    } else {
+                                        MainViewModel.Feed.MIXES in refreshing
+                                    },
+                                    onRefresh = {
+                                        if (isSoundCloudCatalog) {
+                                            viewModel.refreshSoundCloud(MainViewModel.Feed.MIXES)
+                                        } else {
+                                            viewModel.refresh(MainViewModel.Feed.MIXES)
+                                        }
+                                    },
                                     pullState = mixesPull,
                                     contentPadding = listPadding,
+                                    soundCloudMode = isSoundCloudCatalog,
+                                    allowSignedOutContent = isSoundCloudCatalog,
+                                    sourceSwitcher = catalogSwitcher,
                                 )
                                 else -> LibraryScreen(
-                                    signedIn = signedIn,
-                                    state = libraryState,
+                                    signedIn = if (isSoundCloudCatalog) soundCloudSignedIn else signedIn,
+                                    state = if (isSoundCloudCatalog) soundCloudLibrary else libraryState,
                                     listState = libraryListState,
                                     onShelfItemClick = onLibraryItemClick,
                                     // Every shelf here has a menu behind it now — the account's
@@ -4034,14 +4423,22 @@ private fun BitChordApp(
                                     // album or a Liked Music card gets. Holding an artist still
                                     // does nothing; see [onBrowseLongPress].
                                     onShelfItemLongPress = onBrowseLongPress,
-                                    onNewPlaylist = { creatingPlaylist = true },
-                                    onImportSpotifyPlaylist = { showSpotifyImportDialog = true },
+                                    onNewPlaylist = {
+                                        if (isSoundCloudCatalog && !soundCloudSignedIn) {
+                                            showSoundCloudLogin = true
+                                        } else {
+                                            creatingPlaylist = true
+                                        }
+                                    },
+                                    onImportSpotifyPlaylist = if (isSoundCloudCatalog) null else {
+                                        { showSpotifyImportDialog = true }
+                                    },
                                     onShowAll = { shelf -> navigator.push(AppRoute.LibraryShowAll(shelf)) },
                                     replay = {
                                         LibraryReplayEntry(
                                             cards = replayCards,
                                             loading = replay.loading,
-                                            holder = account?.name.orEmpty(),
+                                            holder = if (isSoundCloudCatalog) soundCloudMe?.name.orEmpty() else account?.name.orEmpty(),
                                             memberSince = replay.memberSince,
                                             onOpenReplay = { page ->
                                                 replayLandingPage = page
@@ -4049,15 +4446,32 @@ private fun BitChordApp(
                                             },
                                         )
                                     },
-                                    onSignIn = { webSession = WebSessionMode.SIGN_IN },
-                                    onRetry = viewModel::loadLibrary,
-                                    refreshing = MainViewModel.Feed.LIBRARY in refreshing,
-                                    onRefresh = { viewModel.refresh(MainViewModel.Feed.LIBRARY) },
+                                    onSignIn = {
+                                        if (isSoundCloudCatalog) showSoundCloudLogin = true else webSession = WebSessionMode.SIGN_IN
+                                    },
+                                    onRetry = {
+                                        if (isSoundCloudCatalog) viewModel.loadSoundCloudLibrary() else viewModel.loadLibrary()
+                                    },
+                                    refreshing = if (isSoundCloudCatalog) {
+                                        MainViewModel.Feed.LIBRARY in soundCloudRefreshing
+                                    } else {
+                                        MainViewModel.Feed.LIBRARY in refreshing
+                                    },
+                                    onRefresh = {
+                                        if (isSoundCloudCatalog) {
+                                            viewModel.refreshSoundCloud(MainViewModel.Feed.LIBRARY)
+                                        } else {
+                                            viewModel.refresh(MainViewModel.Feed.LIBRARY)
+                                        }
+                                    },
                                     pullState = libraryPull,
                                     contentPadding = listPadding,
                                     links = libraryLinks(),
                                     deviceItems = libraryDeviceItems(downloadedReleases) + localPlaylistItems,
+                                    soundCloudMode = isSoundCloudCatalog,
+                                    sourceSwitcher = catalogSwitcher,
                                 )
+                            }
                             }
                         }
                         // A pushed page keeps its saved state — a scroll position,
@@ -4135,18 +4549,25 @@ private fun BitChordApp(
                                 .graphicsLayer { alpha = topFadeAlpha },
                         )
                     } else {
-                        TopFadeBlur(
-                            hazeState = hazeState,
-                            pageColor = chromePageColor,
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .graphicsLayer { alpha = topFadeAlpha },
-                        )
+                        val showTopFade by remember(headerListState, fadeStart, fadeRamp) {
+                            derivedStateOf { topFadeAlpha > 0f }
+                        }
+                        if (showTopFade) {
+                            TopFadeBlur(
+                                hazeState = hazeState,
+                                pageColor = chromePageColor,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .graphicsLayer { alpha = topFadeAlpha },
+                            )
+                        }
                     }
 
                     FrostedTopBar(
                         title = when (route) {
                             AppRoute.Spotify -> stringResource(R.string.spotify)
+                            AppRoute.SoundCloud -> stringResource(R.string.soundcloud)
+                            is AppRoute.SoundCloudBehindTrack -> stringResource(R.string.soundcloud_behind_this_track)
                             AppRoute.Downloads -> stringResource(R.string.downloads)
                             AppRoute.Discord -> "Discord"
                             AppRoute.History -> stringResource(R.string.history)
@@ -4195,7 +4616,7 @@ private fun BitChordApp(
                                 else -> scrolled || selectedTab == TAB_SEARCH
                             }
                         },
-                        refreshing = currentFeed != null && currentFeed in refreshing,
+                        refreshing = currentFeed != null && currentFeed in activeRefreshing,
                         pullFraction = { currentPull?.distanceFraction ?: 0f },
                         // The same step the back gesture takes — see [goBack] —
                         // offered on anything pushed over a tab.
@@ -4226,12 +4647,11 @@ private fun BitChordApp(
                                     onSubmit = viewModel::submitSearch,
                                     focusRequester = searchFieldFocus,
                                     placeholder = org.jetbrains.compose.resources.stringResource(
-                                        if (searchSource == SearchSource.LIBRARY) {
-                                            SharedRes.string.search_library_hint
-                                        } else if (searchSource == SearchSource.ADDONS) {
-                                            SharedRes.string.search_addons_hint
-                                        } else {
-                                            SharedRes.string.search_hint
+                                        when (searchSource) {
+                                            SearchSource.LIBRARY -> SharedRes.string.search_library_hint
+                                            SearchSource.ADDONS -> SharedRes.string.search_addons_hint
+                                            SearchSource.SOUNDCLOUD -> SharedRes.string.search_soundcloud_hint
+                                            SearchSource.YOUTUBE -> SharedRes.string.search_hint
                                         },
                                     ),
                                 )
@@ -4441,15 +4861,22 @@ private fun BitChordApp(
                                 // share glyph, sending the artist's channel link — the
                                 // one YouTube Music itself shares for an artist.
                                 if (detail != null && !isLocalDetail && detail.type == BrowseType.ARTIST &&
-                                    detailActiveShelf == null && detail.browseId.startsWith("UC")
+                                    detailActiveShelf == null &&
+                                    (detail.browseId.startsWith("UC") || detail.browseId.startsWith(SOUNDCLOUD_ARTIST_PREFIX))
                                 ) {
                                     IconButton(
                                         onClick = {
+                                            val shareUrl = if (detail.browseId.startsWith(SOUNDCLOUD_ARTIST_PREFIX)) {
+                                                SoundCloudService.artistShareUrl(detail.browseId)
+                                                    ?: "https://soundcloud.com"
+                                            } else {
+                                                "https://music.youtube.com/channel/${detail.browseId}"
+                                            }
                                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                                 type = "text/plain"
                                                 putExtra(
                                                     Intent.EXTRA_TEXT,
-                                                    "https://music.youtube.com/channel/${detail.browseId}",
+                                                    shareUrl,
                                                 )
                                             }
                                             context.startActivity(Intent.createChooser(sendIntent, detail.title))
@@ -4473,15 +4900,35 @@ private fun BitChordApp(
                                 // Not on a release page, whose pill already carries
                                 // three of its own controls — Apple Music leaves the
                                 // profile off its album pages too.
+                                val topBarAccount = if (isSoundCloudCatalog) {
+                                    soundCloudMe?.let { sc ->
+                                        Account(
+                                            name = sc.name,
+                                            email = sc.handle?.let { "@$it" }.orEmpty(),
+                                            thumbnailUrl = sc.avatarUrl,
+                                        )
+                                    }
+                                } else {
+                                    account
+                                }
                                 if (!isReleaseDetail) TopBarAccountButton(
-                                    account = account,
+                                    account = topBarAccount,
                                     onClick = {
-                                        if (signedIn) {
+                                        if (isSoundCloudCatalog) {
+                                            if (soundCloudSignedIn && soundCloudMe == null) {
+                                                viewModel.ensureSoundCloudSession()
+                                            }
+                                            showSoundCloudAccountSheet = true
+                                        } else if (signedIn) {
                                             viewModel.loadChannels()
                                             showAccountSelector = true
-                                        } else navigator.push(AppRoute.Settings)
+                                        } else {
+                                            navigator.push(AppRoute.Settings)
+                                        }
                                     },
-                                    onSwipeProfile = { forward -> viewModel.stepProfile(forward) },
+                                    onSwipeProfile = if (isSoundCloudCatalog) null else { forward ->
+                                        viewModel.stepProfile(forward)
+                                    },
                                 )
                             }
                         },
@@ -4695,10 +5142,35 @@ private fun BitChordApp(
                     albumName = heldSong.albumName ?: extra.albumName,
                 )
             } ?: heldSong
+            val isScTrack = SoundCloudService.isSoundCloudTrack(song.videoId)
+            val currentPosMs = if (isScTrack && controller?.currentMediaItem?.mediaId == song.videoId) {
+                (controller?.currentPosition ?: 0L).coerceAtLeast(0L)
+            } else 0L
+            val shareAtTimestampLabel = if (isScTrack && currentPosMs >= 1000L) {
+                context.getString(R.string.share_at_timestamp, SoundCloudService.formatTimestampTag(currentPosMs))
+            } else null
+            val shareAtTimestamp: (() -> Unit)? = if (shareAtTimestampLabel != null) {
+                {
+                    val url = SoundCloudService.trackShareUrlAt(song.videoId, currentPosMs)
+                    if (url != null) {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, url)
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, song.title))
+                    }
+                    songActions = null
+                }
+            } else null
             val share: () -> Unit = {
+                val url = if (isScTrack) {
+                    SoundCloudService.trackShareUrl(song.videoId)
+                } else {
+                    "https://music.youtube.com/watch?v=${song.videoId}"
+                }
                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${song.videoId}")
+                    putExtra(Intent.EXTRA_TEXT, url)
                 }
                 context.startActivity(Intent.createChooser(sendIntent, song.title))
                 songActions = null
@@ -4826,7 +5298,10 @@ private fun BitChordApp(
             // page the account can actually edit, and only for a row that
             // carries the per-entry id a removal is expressed in.
             val editable = viewModel.editablePlaylist(detail?.browseId)
-                ?.takeIf { !fromPlayer && song.setVideoId != null }
+                ?.takeIf { !fromPlayer && (song.setVideoId != null || it.browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX)) }
+            val scRepostIds by viewModel.soundCloudRepostedTrackIds.collectAsStateWithLifecycle()
+            val scTrackRawId = SoundCloudService.extractTrackId(song.videoId)
+            val isScReposted = scTrackRawId != null && scTrackRawId in scRepostIds
             // Asked of the cache's index off the main thread as the menu opens,
             // so "Remove from cache" is only offered for a track it holds.
             // Re-asked when the cache changes, which is what drops the row
@@ -4840,11 +5315,28 @@ private fun BitChordApp(
             SongActionsMenu(
                 song = song,
                 fromQueue = fromQueue,
-                signedIn = signedIn,
+                signedIn = if (isScTrack) soundCloudSignedIn else signedIn,
                 likeStatus = likeStatusOf(song),
                 onPlayNext = { playNext(song); songActions = null },
                 onAddToQueue = { addToQueue(song); songActions = null },
                 onStartRadio = { startRadio(song); songActions = null },
+                onRelatedTracks = if (isScTrack && scTrackRawId != null) {
+                    {
+                        openPage(
+                            SOUNDCLOUD_RELATED_PREFIX + scTrackRawId,
+                            "Related to ${song.title}",
+                            song.artist.ifBlank { "SoundCloud" },
+                            BrowseType.PLAYLIST,
+                        )
+                    }
+                } else null,
+                onBehindThisTrack = if (isScTrack && scTrackRawId != null) {
+                    {
+                        songActions = null
+                        dismissPlayer()
+                        navigator.push(AppRoute.SoundCloudBehindTrack(scTrackRawId, song.title))
+                    }
+                } else null,
                 // Stays open: the row it replaces itself with is the
                 // progress, and closing the sheet would hide the only
                 // answer to "did that work?".
@@ -4874,6 +5366,25 @@ private fun BitChordApp(
                 // The sheet stays up for a rating: it shows the new state
                 // in place, and people often thumb a song and then queue it.
                 onToggleLike = { toggleLikeOf(song) },
+                isReposted = isScReposted,
+                onToggleRepost = if (isScTrack && soundCloudSignedIn) {
+                    {
+                        viewModel.toggleRepost(song.videoId) { ok ->
+                            if (ok) {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(
+                                        if (isScReposted) R.string.soundcloud_repost_removed
+                                        else R.string.soundcloud_repost_added,
+                                    ),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    }
+                } else {
+                    null
+                },
                 onToggleDislike = {
                     val previousStatus = viewModel.toggleDislike(song.videoId)
                     if (
@@ -4891,6 +5402,13 @@ private fun BitChordApp(
                     songActions = null
                     if (song.localUri != null && (song.videoId.startsWith("content://") || song.videoId.startsWith("file://"))) {
                         offlinePlaylistTarget = song
+                    } else if (isScTrack) {
+                        if (!soundCloudSignedIn) {
+                            Toast.makeText(context, R.string.soundcloud_sign_in_required, Toast.LENGTH_SHORT).show()
+                            showSoundCloudLogin = true
+                        } else {
+                            playlistTarget = song
+                        }
                     } else {
                         viewModel.loadPlaylists()
                         playlistTarget = song
@@ -5025,6 +5543,8 @@ private fun BitChordApp(
                 // drops it for a local file via `isOffline`, this catches
                 // the rest.
                 onShare = share.takeIf { song.videoId.isNotBlank() },
+                onShareAtTimestamp = shareAtTimestamp,
+                shareAtTimestampLabel = shareAtTimestampLabel,
                 onCopyLog = if (fromPlayer && !fromQueue) {
                     {
                         songActions = null
@@ -5168,9 +5688,6 @@ private fun BitChordApp(
                 val playerMenuHaze = remember { HazeState() }
                 Box(
                     Modifier
-                        // Where the app is holding the player, if it is — see
-                        // [PlayerSheetMotion.contentOffsetPx]. Placement only.
-                        .offset { IntOffset(0, playerSheetMotion.contentOffsetPx()) }
                         // The dim behind the player, from the window's top to
                         // its bottom whatever the player's offset, and as deep
                         // as the player is open.
@@ -5181,13 +5698,18 @@ private fun BitChordApp(
                             // blend behind it is paid on every frame the window
                             // draws for nothing anyone can see.
                             if (!reducePlayerMotion && open > 0f && !(open >= 1f && playerDock.attached)) {
-                                val top = playerSheetMotion.position().takeUnless { it.isNaN() } ?: 0f
                                 drawRect(
                                     color = Color.Black.copy(alpha = PLAYER_SCRIM_ALPHA * open),
-                                    topLeft = Offset(0f, -top.toInt().toFloat()),
+                                    topLeft = Offset.Zero,
                                     size = Size(size.width, size.height),
                                 )
                             }
+                        }
+                        // Where the app is holding the player — translationY in
+                        // graphicsLayer avoids relayout of the entire player on
+                        // every animation frame while opening/closing.
+                        .graphicsLayer {
+                            translationY = playerSheetMotion.contentOffsetPx().toFloat()
                         }
                         .guardSheetFromContentTouches(nowPlayingSheetState)
                         // The sheet fills the window, so its height is the
@@ -5218,7 +5740,10 @@ private fun BitChordApp(
                             playerLiveCanvas -> Modifier.layerBackdrop(livePlayerBackdrop)
                             else -> Modifier.snapshotBackdropSource(playerBackdrop)
                         }.then(
-                            if (reduceDynamicBlur) Modifier else Modifier.hazeSource(playerMenuHaze),
+                            // Only record the full player into Haze while its
+                            // overflow menu (or live canvas backdrop) is open.
+                            if (reduceDynamicBlur || (!playerMenuUp && !playerLiveCanvas)) Modifier
+                            else Modifier.hazeSource(playerMenuHaze),
                         ),
                     ) {
                         CompositionLocalProvider(LocalPlayerDock provides activeDock) {
@@ -5413,13 +5938,20 @@ private fun BitChordApp(
         // straight onto the form, which is what the Library tile means.
         if (playlistTarget != null || creatingPlaylist) {
             val target = playlistTarget
+            val useSoundCloudPicker = (target != null && SoundCloudService.isSoundCloudTrack(target.videoId)) ||
+                (target == null && isSoundCloudCatalog)
+            LaunchedEffect(useSoundCloudPicker, soundCloudSignedIn) {
+                if (useSoundCloudPicker && soundCloudSignedIn) {
+                    viewModel.loadSoundCloudOwnedPlaylists()
+                }
+            }
             val dismiss = {
                 playlistTarget = null
                 creatingPlaylist = false
             }
             PlaylistPickerSheet(
-                playlists = playlists,
-                loading = playlistsLoading,
+                playlists = if (useSoundCloudPicker) soundCloudOwnedPlaylists else playlists,
+                loading = if (useSoundCloudPicker) false else playlistsLoading,
                 song = target,
                 startCreating = target == null,
                 onDismiss = dismiss,
@@ -5444,15 +5976,26 @@ private fun BitChordApp(
                     }
                 },
                 onCreate = { title, privacy ->
-                    viewModel.createPlaylist(title, privacy, target)
+                    if (useSoundCloudPicker) {
+                        viewModel.createSoundCloudPlaylist(title, privacy, target)
+                    } else {
+                        viewModel.createPlaylist(title, privacy, target)
+                    }
                 },
             )
         }
 
         albumPlaylistTarget?.let { target ->
+            val useSoundCloudAlbumPicker = target.browseId?.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX) == true ||
+                (target.songs.firstOrNull()?.let { SoundCloudService.isSoundCloudTrack(it.videoId) } == true)
+            LaunchedEffect(useSoundCloudAlbumPicker, soundCloudSignedIn) {
+                if (useSoundCloudAlbumPicker && soundCloudSignedIn) {
+                    viewModel.loadSoundCloudOwnedPlaylists()
+                }
+            }
             PlaylistPickerSheet(
-                playlists = playlists,
-                loading = playlistsLoading,
+                playlists = if (useSoundCloudAlbumPicker) soundCloudOwnedPlaylists else playlists,
+                loading = if (useSoundCloudAlbumPicker) false else playlistsLoading,
                 song = target.songs.firstOrNull(),
                 headerTitle = target.title,
                 onDismiss = { albumPlaylistTarget = null },
@@ -5468,12 +6011,47 @@ private fun BitChordApp(
                     }
                 },
                 onCreate = { title, privacy ->
-                    viewModel.createPlaylistWithVideoIds(
-                        title = title,
-                        privacy = privacy,
-                        videoIds = target.songs.map { it.videoId },
-                        songs = target.songs,
-                    )
+                    if (useSoundCloudAlbumPicker) {
+                        viewModel.createSoundCloudPlaylistBatch(
+                            title = title,
+                            privacy = privacy,
+                            songs = target.songs,
+                            onResult = { _, _, _ -> },
+                        )
+                    } else {
+                        viewModel.createPlaylistWithVideoIds(
+                            title = title,
+                            privacy = privacy,
+                            videoIds = target.songs.map { it.videoId },
+                            songs = target.songs,
+                        )
+                    }
+                },
+            )
+        }
+
+        addSoundCloudTracksTarget?.let { scPlaylist ->
+            val existingIds = remember(scPlaylist, detail) {
+                if (detail?.browseId == scPlaylist.browseId) {
+                    (detail.songs as? UiState.Success)?.data?.mapTo(HashSet()) { it.videoId }.orEmpty()
+                } else {
+                    emptySet()
+                }
+            }
+            AddSoundCloudTracksSheet(
+                playlist = scPlaylist,
+                existingVideoIds = existingIds,
+                onDismiss = { addSoundCloudTracksTarget = null },
+                onAddSongs = { songs ->
+                    viewModel.addSongsToPlaylists(listOf(scPlaylist), songs) { added, alreadyThere, failed ->
+                        showQueueNotice(
+                            when {
+                                added > 0 -> context.getString(R.string.song_added_to_playlist)
+                                alreadyThere > 0 && failed == 0 -> context.getString(R.string.song_already_in_playlist)
+                                else -> context.getString(R.string.failed)
+                            },
+                        )
+                    }
                 },
             )
         }
@@ -5594,9 +6172,19 @@ private fun BitChordApp(
             // Compose. Both are read from collected state so this sheet actually
             // recomposes when the answer arrives.
             val ownedPlaylists by viewModel.playlistOwned.collectAsStateWithLifecycle()
-            val playlist = target.browseId
-                ?.takeIf { signedIn && ownedPlaylists[it] == true }
-                ?.let { id -> playlists.firstOrNull { it.browseId == id } }
+            val isScPlaylist = target.browseId?.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX) == true
+            val playlist = target.browseId?.let { id ->
+                if (isScPlaylist) {
+                    val rawId = id.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX)
+                    if (soundCloudSignedIn && rawId in soundCloudOwnedPlaylistIds) {
+                        soundCloudOwnedPlaylists.firstOrNull { it.browseId == id }
+                    } else null
+                } else {
+                    if (signedIn && ownedPlaylists[id] == true) {
+                        playlists.firstOrNull { it.browseId == id }
+                    } else null
+                }
+            }
             val remote = target.browseId?.startsWith("local:") == false
             // Spotify playlists saved on this device ("local:playlist:sp_local_…")
             // carry real YouTube video ids, so they download like a remote
@@ -5645,10 +6233,12 @@ private fun BitChordApp(
                     QueueShuffle.enableForNextQueue()
                     play(songs, songs.indices.random())
                 }.takeIf { target.fromCard },
-                onAddToPlaylists = if (target.type == BrowseType.ALBUM && target.browseId != null && signedIn) {
+                onAddToPlaylists = if (target.type == BrowseType.ALBUM && target.browseId != null &&
+                    (if (isScPlaylist) soundCloudSignedIn else signedIn)
+                ) {
                     {
                         browseActions = null
-                        viewModel.loadPlaylists()
+                        if (!isScPlaylist) viewModel.loadPlaylists()
                         withBrowseSongs(target) { songs ->
                             if (songs.isNotEmpty()) albumPlaylistTarget = target.copy(songs = songs)
                         }
@@ -5700,13 +6290,19 @@ private fun BitChordApp(
                 // channel link, not a release, and nobody asked for it)
                 // and off anything with no real browse id behind it.
                 onShare = target.browseId
-                    ?.takeIf { remote && (target.type == BrowseType.ALBUM || target.type == BrowseType.PLAYLIST) }
+                    ?.takeIf { id ->
+                        remote && (target.type == BrowseType.ALBUM || target.type == BrowseType.PLAYLIST) &&
+                            (!id.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX) || SoundCloudService.playlistShareUrl(id) != null)
+                    }
                     ?.let { id ->
                         {
-                            val url = if (target.type == BrowseType.PLAYLIST) {
-                                "https://music.youtube.com/playlist?list=${id.removePrefix("VL")}"
-                            } else {
-                                "https://music.youtube.com/browse/$id"
+                            val url = when {
+                                id.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX) ->
+                                    SoundCloudService.playlistShareUrl(id) ?: "https://soundcloud.com"
+                                target.type == BrowseType.PLAYLIST ->
+                                    "https://music.youtube.com/playlist?list=${id.removePrefix("VL")}"
+                                else ->
+                                    "https://music.youtube.com/browse/$id"
                             }
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
@@ -5733,19 +6329,25 @@ private fun BitChordApp(
                         browseActions = null
                     }
                 },
-                onRename = playlist?.let { p ->
-                    { name: String ->
+                onAddTracks = playlist?.takeIf { isScPlaylist }?.let { p ->
+                    {
                         browseActions = null
-                        viewModel.renamePlaylist(p, name)
+                        addSoundCloudTracksTarget = p
+                    }
+                },
+                onRename = playlist?.let { p ->
+                    { name: String, isPublic: Boolean? ->
+                        browseActions = null
+                        viewModel.renamePlaylist(p, name, isPublic)
                     }
                 } ?: offlineEditable?.let { p ->
-                    { name: String ->
+                    { name: String, _: Boolean? ->
                         browseActions = null
                         OfflinePlaylists.rename(p.browseId, name)
                         viewModel.retitleDetail(p.browseId, name.trim())
                     }
                 } ?: importEditable?.let { p ->
-                    { name: String ->
+                    { name: String, _: Boolean? ->
                         browseActions = null
                         com.music.bitchord.data.spotify.LocalPlaylistStore.renamePlaylist(p.browseId, name.trim())
                         viewModel.retitleDetail(p.browseId, name.trim())
@@ -6307,6 +6909,112 @@ private fun BitChordApp(
                         onConnected = { token ->
                             AppSettings.setSpotifySpdcToken(token)
                             showSpotifyLogin = false
+                        },
+                    )
+                }
+            }
+        }
+
+        if (showSoundCloudAccountSheet) {
+            BackHandler { showSoundCloudAccountSheet = false }
+            val scMe = soundCloudMe
+            val soundCloudLabel = stringResource(R.string.soundcloud)
+            val soundCloudAccountLabel = stringResource(R.string.soundcloud_account)
+            val scAccounts = remember(scMe, soundCloudSignedIn, soundCloudLabel, soundCloudAccountLabel) {
+                when {
+                    soundCloudSignedIn && scMe != null -> {
+                        val handle = scMe.handle.takeIf { it.isNotBlank() }?.let { "@$it" }.orEmpty()
+                        listOf(
+                            GoogleAccountSession(
+                                accountId = "soundcloud",
+                                cookie = "",
+                                name = scMe.name.ifBlank { soundCloudLabel },
+                                email = handle.ifBlank { soundCloudLabel },
+                                profiles = listOf(
+                                    YouTubeProfile(
+                                        profileId = scMe.id,
+                                        name = scMe.name.ifBlank { soundCloudLabel },
+                                        handle = handle.ifBlank { soundCloudAccountLabel },
+                                        avatar = scMe.avatarUrl,
+                                    ),
+                                ),
+                                activeProfileId = scMe.id,
+                            ),
+                        )
+                    }
+                    soundCloudSignedIn -> listOf(
+                        GoogleAccountSession(
+                            accountId = "soundcloud",
+                            cookie = "",
+                            name = soundCloudLabel,
+                            email = soundCloudLabel,
+                            profiles = listOf(
+                                YouTubeProfile(
+                                    profileId = "soundcloud",
+                                    name = soundCloudLabel,
+                                    handle = soundCloudAccountLabel,
+                                ),
+                            ),
+                            activeProfileId = "soundcloud",
+                        ),
+                    )
+                    else -> emptyList()
+                }
+            }
+            AccountProfileSelector(
+                accounts = scAccounts,
+                activeAccountId = scAccounts.firstOrNull()?.accountId,
+                activeProfileId = scAccounts.firstOrNull()?.activeProfileId,
+                hazeState = hazeState,
+                onSelect = { _, _ -> },
+                onAddAccount = {
+                    showSoundCloudAccountSheet = false
+                    showSoundCloudLogin = true
+                },
+                onRemoveAccount = {
+                    showSoundCloudAccountSheet = false
+                    com.music.bitchord.auth.clearSoundCloudWebSession()
+                    AppSettings.setSoundCloudOAuthToken("")
+                },
+                onOpenSettings = {
+                    showSoundCloudAccountSheet = false
+                    navigator.push(AppRoute.Settings)
+                },
+                onDismiss = { showSoundCloudAccountSheet = false },
+            )
+        }
+
+        if (showSoundCloudLogin) {
+            BackHandler { showSoundCloudLogin = false }
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { showSoundCloudLogin = false }) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.close),
+                                tint = MaterialTheme.colorScheme.onBackground,
+                            )
+                        }
+                        Text(
+                            stringResource(R.string.soundcloud_sign_in),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                    SoundCloudLoginScreen(
+                        modifier = Modifier.navigationBarsPadding(),
+                        onConnected = { token ->
+                            viewModel.onSoundCloudTokenConfirmed(token)
+                        },
+                        onReturnToApp = {
+                            showSoundCloudLogin = false
                         },
                     )
                 }

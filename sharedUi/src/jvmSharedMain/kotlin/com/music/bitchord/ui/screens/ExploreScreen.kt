@@ -25,16 +25,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
@@ -43,15 +45,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.music.bitchord.data.model.CARD_ART_PX
 import com.music.bitchord.data.model.HomeShelf
 import com.music.bitchord.data.model.MoodGenre
 import com.music.bitchord.data.model.MoodGenreSection
 import com.music.bitchord.data.model.ShelfItem
 import com.music.bitchord.data.model.UiState
+import com.music.bitchord.data.model.artworkAt
 import com.music.bitchord.ui.components.MessageState
 import com.music.bitchord.ui.components.PAGE_GUTTER
 import com.music.bitchord.ui.components.PullToRefresh
 import com.music.bitchord.ui.components.ShimmerBox
+import com.music.bitchord.ui.components.feedMoreSkeleton
 import com.music.bitchord.ui.components.feedSkeleton
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,6 +73,7 @@ fun ExploreScreen(
     modifier: Modifier = Modifier,
     /** The big "Explore" heading; the desktop's pages carry none. */
     showTitle: Boolean = true,
+    sourceSwitcher: (@Composable () -> Unit)? = null,
 ) {
     PullToRefresh(
         refreshing = refreshing,
@@ -77,6 +83,13 @@ fun ExploreScreen(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val columns = moodColumns(maxWidth)
+            val moodRows = remember(state, columns) {
+                (state as? UiState.Success)?.data
+                    ?.flatMap(MoodGenreSection::items)
+                    ?.distinctBy { it.browseId to it.params }
+                    ?.chunked(columns)
+                    .orEmpty()
+            }
             LazyColumn(
                 state = listState,
                 contentPadding = contentPadding,
@@ -94,9 +107,16 @@ fun ExploreScreen(
                                 start = PAGE_GUTTER,
                                 end = PAGE_GUTTER,
                                 top = 8.dp,
-                                bottom = 14.dp,
+                                bottom = if (sourceSwitcher != null) 8.dp else 14.dp,
                             ),
                         )
+                    }
+                }
+                if (sourceSwitcher != null) {
+                    item(key = "explore-source-switcher") {
+                        Box(Modifier.padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 14.dp)) {
+                            sourceSwitcher()
+                        }
                     }
                 }
                 when (state) {
@@ -107,10 +127,7 @@ fun ExploreScreen(
                     is UiState.Success -> {
                         // Moods and genres read as one grid; the server's
                         // grouping only decides the order.
-                        val rows = state.data.flatMap(MoodGenreSection::items)
-                            .distinctBy { it.browseId to it.params }
-                            .chunked(columns)
-                        items(rows, key = { row -> row.first().let { "${it.browseId}|${it.params}" } }) { row ->
+                        items(moodRows, key = { row -> row.first().let { "${it.browseId}|${it.params}" } }) { row ->
                             MoodGenreRow(row = row, columns = columns, onCategoryClick = onCategoryClick)
                         }
                     }
@@ -184,7 +201,7 @@ fun MoodGenreSleeve(
         ) {
             item.thumbnailUrl?.let { artwork ->
                 AsyncImage(
-                    model = artwork,
+                    model = artwork.artworkAt(CARD_ART_PX),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     colorFilter = tone.duotone,
@@ -193,17 +210,16 @@ fun MoodGenreSleeve(
             }
         }
         // Pale stripes (Energize's cream, Feel good's mint) would swallow
-        // white type; a soft shade under the title keeps it legible.
+        // white type; a hoisted scrim keeps titles crisp without per-card
+        // text-shadow blur passes.
         Box(
             Modifier
                 .matchParentSize()
-                .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = .24f), .62f to Color.Transparent)),
+                .background(MoodTitleScrim),
         )
         Text(
             text = item.title,
-            style = titleStyle.copy(
-                shadow = Shadow(Color.Black.copy(alpha = .35f), offset = Offset(0f, 1f), blurRadius = 6f),
-            ),
+            style = titleStyle,
             fontWeight = FontWeight.Bold,
             color = Color.White,
             maxLines = 2,
@@ -214,6 +230,11 @@ fun MoodGenreSleeve(
         )
     }
 }
+
+private val MoodTitleScrim = Brush.verticalGradient(
+    0f to Color.Black.copy(alpha = .34f),
+    .62f to Color.Transparent,
+)
 
 private class MoodTone(val stripe: Color, val placeholder: Color, val duotone: ColorFilter)
 
@@ -315,6 +336,8 @@ fun MoodGenrePlaylistsScreen(
     onRetry: () -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    onLoadMore: (() -> Unit)? = null,
+    loadingMore: Boolean = false,
 ) {
     LazyColumn(
         state = listState,
@@ -336,8 +359,23 @@ fun MoodGenrePlaylistsScreen(
             is UiState.Error -> item {
                 MessageState(state.message, actionLabel = stringResource(Res.string.retry), onAction = onRetry)
             }
-            is UiState.Success -> items(state.data, key = { it.title }) { shelf ->
-                Shelf(shelf = shelf, onItemClick = onItemClick)
+            is UiState.Success -> {
+                items(state.data, key = { it.title }) { shelf ->
+                    Shelf(shelf = shelf, onItemClick = onItemClick)
+                }
+                if (loadingMore) feedMoreSkeleton()
+            }
+        }
+    }
+
+    if (onLoadMore != null && state is UiState.Success) {
+        val loadMore by rememberUpdatedState(onLoadMore)
+        LaunchedEffect(listState, loadingMore) {
+            snapshotFlow {
+                val layout = listState.layoutInfo
+                (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) to layout.totalItemsCount
+            }.collect { (lastVisible, total) ->
+                if (!loadingMore && total > 0 && lastVisible >= total - 2) loadMore()
             }
         }
     }

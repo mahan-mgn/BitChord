@@ -128,7 +128,8 @@ fun BrowseActionsMenu(
      */
     isPinned: Boolean = false,
     onTogglePin: (() -> Unit)? = null,
-    onRename: ((String) -> Unit)? = null,
+    onAddTracks: (() -> Unit)? = null,
+    onRename: ((String, Boolean?) -> Unit)? = null,
     /**
      * Opens the reorder page for one of the account's own playlists — set
      * under the same rule as [onRename], since YouTube refuses to rearrange a
@@ -262,13 +263,17 @@ fun BrowseActionsMenu(
                 )
             }
             if (onRename != null) {
-                ActionRow(SfIcons.Pencil, stringResource(R.string.rename)) {
+                val isSc = playlist?.browseId?.startsWith("bitchord:sc:playlist:") == true
+                ActionRow(SfIcons.Pencil, stringResource(if (isSc) R.string.edit_playlist else R.string.rename)) {
                     if (onRenameInSheet != null) {
                         onRenameInSheet()
                     } else {
                         renaming = true
                     }
                 }
+            }
+            onAddTracks?.let {
+                ActionRow(SfIcons.Add, stringResource(R.string.add_tracks), onClick = it)
             }
             onReorder?.let {
                 ActionRow(SfIcons.Reorder, stringResource(R.string.reorder_songs), onClick = it)

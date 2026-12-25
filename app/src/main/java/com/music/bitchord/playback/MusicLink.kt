@@ -35,6 +35,9 @@ sealed interface LinkRequest {
      * handed over. See [com.music.bitchord.data.LocalMediaRepository.songFromUri].
      */
     data class LocalFile(val uri: Uri) : LinkRequest
+
+    /** A SoundCloud URL (track, playlist/album, artist, or short on.soundcloud.com link). */
+    data class SoundCloudUrl(val url: String) : LinkRequest
 }
 
 /**
@@ -118,6 +121,9 @@ object MusicLink {
      */
     fun parse(uri: Uri): LinkRequest? {
         val host = uri.host?.lowercase()?.removePrefix("www.") ?: return null
+        if (host == "soundcloud.com" || host == "m.soundcloud.com" || host == "on.soundcloud.com") {
+            return LinkRequest.SoundCloudUrl(uri.toString())
+        }
         val segments = uri.pathSegments.orEmpty()
         if (host == "youtu.be") {
             return segments.firstOrNull()?.let(::track)

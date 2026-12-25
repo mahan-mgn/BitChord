@@ -237,4 +237,12 @@
         <item quantity="one">%1$d öğe</item>
         <item quantity="other">%1$d öğe</item>
     </plurals>
+    <string name="search_soundcloud_hint">SoundCloud\'da ara veya bağlantı yapıştır</string>
+    <string name="search_soundcloud_empty">SoundCloud\'da parça, çalma listesi ve sanatçı arayın veya bir soundcloud.com bağlantısı yapıştırın.</string>
+    <string name="search_soundcloud_no_results">SoundCloud\'da “%1$s” ile eşleşen bir şey yok.</string>
+    <string name="sign_in_soundcloud">SoundCloud’a Giriş Yap</string>
+    <string name="sign_in_with_soundcloud">SoundCloud ile Giriş Yap</string>
+    <string name="saved_to_soundcloud">SoundCloud’a kaydedildi</string>
+    <string name="library_sign_in_soundcloud_description">Beğendiğiniz parçaları, çalma listelerini, takip ettiklerinizi ve dinleme geçmişinizi görmek için SoundCloud hesabınıza giriş yapın.</string>
+    <string name="mixes_none_soundcloud">Henüz SoundCloud istasyonu yok. İstasyonlarınızı oluşturmak için giriş yapın veya dinlemeye devam edin.</string>
 </resources>

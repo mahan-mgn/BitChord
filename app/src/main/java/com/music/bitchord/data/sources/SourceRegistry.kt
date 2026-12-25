@@ -51,8 +51,8 @@ data class SourceConfig(
      * the rest of the source configuration.
      */
     val proxy: SourceProxy = SourceProxy(),
-    /** JioSaavn is opt-in because catalogue matches can select the wrong recording. */
-    val enabled: Boolean = kind != SourceKind.JIOSAAVN,
+    /** JioSaavn & SoundCloud matching are opt-in because catalogue matches can select remixes/different cuts. */
+    val enabled: Boolean = kind != SourceKind.JIOSAAVN && kind != SourceKind.SOUNDCLOUD,
     /**
      * The addon's `allowDownloads`, as its manifest last said. Stored rather
      * than asked each time so the answer is there without a request — see
@@ -191,7 +191,10 @@ object SourceRegistry {
         // default is the policy: JioSaavn off, YouTube on.
         val seeded = stored + BUILT_IN_KINDS
             .filter { kind -> stored.none { it.kind == kind } }
-            .map { SourceConfig(kind = it) }
+            .map { kind ->
+                if (kind == SourceKind.SOUNDCLOUD) SourceConfig(id = SOUNDCLOUD_CONFIG_ID, kind = kind)
+                else SourceConfig(kind = kind)
+            }
 
         // The retired built-in module is removed, while a custom module entered
         // by the user is preserved.
@@ -620,7 +623,16 @@ object SourceRegistry {
         SourceKind.CUSTOM_MODULE -> ModuleSource(config)
         SourceKind.MODULE -> ModuleSource(config)
         SourceKind.JIOSAAVN -> JioSaavnSource(config)
+        SourceKind.SOUNDCLOUD -> SoundCloudSource(config)
         SourceKind.YOUTUBE -> YouTubeSource(config)
+    }
+
+    /** Direct SoundCloud source for SoundCloud search, playlists, and `src:soundcloud::` playback. */
+    fun directSoundCloudSource(): MusicSource? {
+        if (!AppSettings.soundCloudEnabled.value) return null
+        return instances[SOUNDCLOUD_CONFIG_ID]
+            ?: instances.values.firstOrNull { it.kind == SourceKind.SOUNDCLOUD }
+            ?: SoundCloudSource(SourceConfig(id = SOUNDCLOUD_CONFIG_ID, kind = SourceKind.SOUNDCLOUD, enabled = true))
     }
 
     /**
@@ -664,7 +676,9 @@ object SourceRegistry {
             .build()
             .toString()
 
-    private val BUILT_IN_KINDS = listOf(SourceKind.JIOSAAVN, SourceKind.YOUTUBE)
+    const val SOUNDCLOUD_CONFIG_ID = "soundcloud"
+
+    private val BUILT_IN_KINDS = listOf(SourceKind.JIOSAAVN, SourceKind.SOUNDCLOUD, SourceKind.YOUTUBE)
 
     private const val KEY_SOURCES = "sources"
     /** One-shot migration: existing users must explicitly opt in again. */

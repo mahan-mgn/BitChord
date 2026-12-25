@@ -237,4 +237,12 @@
         <item quantity="one">%1$d elemento</item>
         <item quantity="other">%1$d elementi</item>
     </plurals>
+    <string name="search_soundcloud_hint">Cerca su SoundCloud o incolla link</string>
+    <string name="search_soundcloud_empty">Cerca brani, playlist e artisti su SoundCloud o incolla un link soundcloud.com.</string>
+    <string name="search_soundcloud_no_results">Nessun risultato su SoundCloud per «%1$s».</string>
+    <string name="sign_in_soundcloud">Accedi a SoundCloud</string>
+    <string name="sign_in_with_soundcloud">Accedi con SoundCloud</string>
+    <string name="saved_to_soundcloud">Salvato su SoundCloud</string>
+    <string name="library_sign_in_soundcloud_description">Accedi al tuo account SoundCloud per vedere i brani preferiti, le playlist, gli artisti seguiti e la cronologia.</string>
+    <string name="mixes_none_soundcloud">Nessuna stazione SoundCloud ancora. Accedi o continua ad ascoltare per creare le tue stazioni.</string>
 </resources>

@@ -5,6 +5,7 @@ import com.music.bitchord.data.AppleCatalogue
 import com.music.bitchord.data.Http
 import com.music.bitchord.data.model.DetailPage
 import com.music.bitchord.data.model.UiState
+import com.music.bitchord.data.soundcloud.SOUNDCLOUD_ARTIST_PREFIX
 import androidx.compose.ui.graphics.Color
 import com.music.bitchord.ui.theme.ArtworkKeyColors
 import kotlinx.coroutines.Dispatchers
@@ -92,8 +93,10 @@ object AppleArtistArtRepository {
      * nothing, which is the same thing to a caller that is only deciding what
      * to draw first.
      */
-    fun cached(browseId: String): AppleArtistArt? =
-        synchronized(cache) { cache[browseId] }?.art
+    fun cached(browseId: String): AppleArtistArt? {
+        if (browseId.startsWith(SOUNDCLOUD_ARTIST_PREFIX)) return null
+        return synchronized(cache) { cache[browseId] }?.art
+    }
 
     /**
      * The header art for the YouTube artist [browseId], billed as [artistName],
@@ -107,6 +110,7 @@ object AppleArtistArtRepository {
         artistName: String,
         catalogue: suspend () -> Collection<String>,
     ): AppleArtistArt? {
+        if (browseId.startsWith(SOUNDCLOUD_ARTIST_PREFIX)) return null
         val key = artistName.normalized()
         if (key.isEmpty()) return null
         synchronized(cache) { cache[browseId] }?.let { return it.art }

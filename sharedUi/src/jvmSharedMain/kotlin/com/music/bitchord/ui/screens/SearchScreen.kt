@@ -147,6 +147,14 @@ fun SearchScreen(
     searchingAddons: Boolean = false,
     /** The Addons source's tracks for the submitted query; null until one is submitted. */
     addonResults: UiState<List<Song>>? = null,
+    /** Whether the page is searching SoundCloud directly. */
+    searchingSoundCloud: Boolean = false,
+    /** SoundCloud search / URL resolve results; null until submitted. */
+    soundCloudResults: UiState<List<SearchResult>>? = null,
+    soundCloudFilter: SearchFilter = SearchFilter.ALL,
+    onSoundCloudFilterChange: (SearchFilter) -> Unit = {},
+    soundCloudLoadingMore: Boolean = false,
+    onSoundCloudLoadMore: () -> Unit = {},
     /**
      * Addon rows the connection's quality setting won't play. Shown dimmed,
      * kept out of the queue a tap builds, and answered by [onBlockedSongClick]
@@ -192,19 +200,24 @@ fun SearchScreen(
     // MainViewModel.suggestions. Nothing below it is worth showing while it is
     // up: the results are for whatever was searched before this edit began,
     // and so are the filter tabs above them.
+    val activeResults = if (searchingSoundCloud) soundCloudResults else results
+    val activeFilter = if (searchingSoundCloud) soundCloudFilter else filter
+    val activeLoadingMore = if (searchingSoundCloud) soundCloudLoadingMore else loadingMore
     val suggesting = suggestions.isNotEmpty() && !searchingLibrary && !searchingAddons
     // Live media results arrive from the parallel typeahead pipeline; show
     // them only while the user is still typing (suggestions visible), so they
     // appear as a dropdown beneath the text completions rather than floating
     // after the search has committed.
-    val showTypeahead = typeaheadResults.isNotEmpty() && suggesting
-    LaunchedEffect(listState, results, loadingMore, searchingLibrary, searchingAddons) {
-        if (results !is UiState.Success || searchingLibrary || searchingAddons) return@LaunchedEffect
+    val showTypeahead = typeaheadResults.isNotEmpty() && suggesting && !searchingSoundCloud
+    LaunchedEffect(listState, activeResults, activeLoadingMore, searchingLibrary, searchingAddons, searchingSoundCloud) {
+        if (activeResults !is UiState.Success || searchingLibrary || searchingAddons) return@LaunchedEffect
         snapshotFlow {
             val layout = listState.layoutInfo
             (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) to layout.totalItemsCount
         }.collect { (lastVisible, total) ->
-            if (!loadingMore && total > 0 && lastVisible >= total - 4) onLoadMore()
+            if (!activeLoadingMore && total > 0 && lastVisible >= total - 4) {
+                if (searchingSoundCloud) onSoundCloudLoadMore() else onLoadMore()
+            }
         }
     }
     Column(modifier = modifier.fillMaxSize()) {
@@ -221,12 +234,11 @@ fun SearchScreen(
                     onQueryChange = onQueryChange,
                     onSubmit = onSubmit,
                     focusRequester = focusRequester,
-                    placeholder = if (searchingLibrary) {
-                        stringResource(Res.string.search_library_hint)
-                    } else if (searchingAddons) {
-                        stringResource(Res.string.search_addons_hint)
-                    } else {
-                        stringResource(Res.string.search_hint)
+                    placeholder = when {
+                        searchingLibrary -> stringResource(Res.string.search_library_hint)
+                        searchingAddons -> stringResource(Res.string.search_addons_hint)
+                        searchingSoundCloud -> stringResource(Res.string.search_soundcloud_hint)
+                        else -> stringResource(Res.string.search_hint)
                     },
                     modifier = Modifier.padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 4.dp),
                 )
@@ -248,13 +260,23 @@ fun SearchScreen(
             // They are YouTube's categories, so the Library source has none.
             // The same selector as the sources above it and a folder's tabs, so
             // the app has one look for "pick one of these".
-            if (results != null && !suggesting && !searchingLibrary && !searchingAddons) {
-                PillSegmentedControl(
-                    options = SearchFilter.entries.map { it.label },
-                    selectedIndex = filter.ordinal,
-                    onSelect = { onFilterChange(SearchFilter.entries[it]) },
-                    modifier = Modifier.padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 6.dp),
-                )
+            if (activeResults != null && !suggesting && !searchingLibrary && !searchingAddons) {
+                if (searchingSoundCloud) {
+                    val scFilters = SOUNDCLOUD_SEARCH_FILTERS
+                    PillSegmentedControl(
+                        options = scFilters.map { if (it == SearchFilter.SONGS) "Tracks" else it.label },
+                        selectedIndex = scFilters.indexOf(soundCloudFilter).coerceAtLeast(0),
+                        onSelect = { onSoundCloudFilterChange(scFilters[it]) },
+                        modifier = Modifier.padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 6.dp),
+                    )
+                } else {
+                    PillSegmentedControl(
+                        options = SearchFilter.entries.map { it.label },
+                        selectedIndex = filter.ordinal,
+                        onSelect = { onFilterChange(SearchFilter.entries[it]) },
+                        modifier = Modifier.padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 6.dp),
+                    )
+                }
             }
         }
 
@@ -305,7 +327,26 @@ fun SearchScreen(
                         )
                     }
                 }
-                results == null -> if (history.isEmpty()) {
+                searchingSoundCloud && activeResults == null -> if (history.isEmpty()) {
+                    item(key = "soundcloud:empty") {
+                        MessageState(stringResource(Res.string.search_soundcloud_empty))
+                    }
+                } else {
+                    recentSearches(
+                        history = history,
+                        currentSong = currentSong,
+                        isPlaying = isPlaying,
+                        onClick = onHistoryClick,
+                        onSongLongPress = onSongLongPress,
+                        onRemove = onHistoryRemove,
+                        onClear = onHistoryClear,
+                        onSongSwipe = onSongSwipe,
+                    )
+                }
+                searchingSoundCloud && activeResults is UiState.Success && activeResults.data.isEmpty() -> item(key = "soundcloud:no-match") {
+                    MessageState(stringResource(Res.string.search_soundcloud_no_results, query.trim()))
+                }
+                activeResults == null -> if (history.isEmpty()) {
                     item { MessageState(stringResource(Res.string.search_empty)) }
                 } else {
                     recentSearches(
@@ -319,10 +360,10 @@ fun SearchScreen(
                         onSongSwipe = onSongSwipe,
                     )
                 }
-                results is UiState.Loading -> songListSkeleton(circular = filter == SearchFilter.ARTISTS)
-                results is UiState.Error -> item { MessageState(results.message) }
-                results is UiState.Success -> {
-                    val tracks = results.data
+                activeResults is UiState.Loading -> songListSkeleton(circular = activeFilter == SearchFilter.ARTISTS)
+                activeResults is UiState.Error -> item { MessageState(activeResults.message) }
+                activeResults is UiState.Success -> {
+                    val tracks = activeResults.data
                         .mapNotNull { row -> when (row) {
                             is SearchResult.TopTrack -> row.song
                             is SearchResult.Track -> row.song
@@ -330,8 +371,8 @@ fun SearchScreen(
                             else -> null
                         } }
                     val isCurrentRow = playingRowMatcher(tracks, currentSong)
-                    val topResult = results.data.filterIsInstance<SearchResult.TopTrack>().firstOrNull()
-                    if (filter == SearchFilter.ALL && topResult != null) {
+                    val topResult = activeResults.data.filterIsInstance<SearchResult.TopTrack>().firstOrNull()
+                    if (activeFilter == SearchFilter.ALL && topResult != null) {
                         item(key = "search:top-result:${topResult.song.videoId}") {
                             SwipeToQueueBox(
                                 onSwipeToQueue = { onSongSwipe(topResult.song) },
@@ -346,7 +387,7 @@ fun SearchScreen(
                             }
                         }
                     }
-                    searchSections(results.data, filter).forEach { section ->
+                    searchSections(activeResults.data, activeFilter).forEach { section ->
                         section.title?.let { title ->
                             item(key = "search-section:$title") {
                                 Text(
@@ -400,11 +441,11 @@ fun SearchScreen(
                             }
                         }
                     }
-                    if (loadingMore) {
+                    if (activeLoadingMore) {
                         songListSkeleton(
                             count = 3,
                             keyPrefix = "skeleton:search:more",
-                            circular = filter == SearchFilter.ARTISTS,
+                            circular = activeFilter == SearchFilter.ARTISTS,
                         )
                     }
                 }
@@ -412,6 +453,14 @@ fun SearchScreen(
         }
     }
 }
+
+private val SOUNDCLOUD_SEARCH_FILTERS = listOf(
+    SearchFilter.ALL,
+    SearchFilter.SONGS,
+    SearchFilter.ARTISTS,
+    SearchFilter.ALBUMS,
+    SearchFilter.PLAYLISTS,
+)
 
 private data class SearchSection(val title: String?, val rows: List<SearchResult>)
 

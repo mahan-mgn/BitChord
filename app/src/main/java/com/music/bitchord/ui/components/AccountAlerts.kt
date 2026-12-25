@@ -836,6 +836,59 @@ fun ConfirmationAlert(
     }
 }
 
+@OptIn(ExperimentalHazeMaterialsApi::class)
+@Composable
+fun SoundCloudAccountAlert(
+    hazeState: HazeState,
+    title: String,
+    description: String,
+    onViewProfile: (() -> Unit)? = null,
+    onOpenHub: () -> Unit,
+    onSwitchToYouTube: () -> Unit,
+    onDisconnect: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertScaffold(hazeState = hazeState, onDismiss = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 19.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.W600),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = description,
+                modifier = Modifier.padding(top = 4.dp),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+        }
+        if (onViewProfile != null) {
+            AlertRule()
+            AlertAction(label = "My Profile", emphasised = true, onClick = onViewProfile)
+        }
+        AlertRule()
+        AlertAction(label = stringResource(R.string.soundcloud), emphasised = onViewProfile == null, onClick = onOpenHub)
+        AlertRule()
+        AlertAction(label = stringResource(R.string.soundcloud_switch_to_youtube), emphasised = false, onClick = onSwitchToYouTube)
+        AlertRule()
+        AlertAction(
+            label = stringResource(R.string.soundcloud_disconnect),
+            emphasised = false,
+            destructive = true,
+            onClick = onDisconnect,
+        )
+        AlertRule()
+        AlertAction(label = stringResource(R.string.cancel), emphasised = false, onClick = onDismiss)
+    }
+}
+
 /**
  * [ConfirmationAlert] with nothing to confirm: a title, an explanation and
  * one OK. For telling the listener why something didn't happen, in the same

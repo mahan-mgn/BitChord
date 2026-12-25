@@ -162,12 +162,14 @@ object SourceResolver {
         sourceQuality: String?,
         request: StreamRequest = requestForDownload(),
     ): SourceStream? {
-        val source = SourceRegistry.activeForDownload().firstOrNull { it.configId == configId } ?: return null
+        val source = SourceRegistry.activeForDownload().firstOrNull { it.configId == configId }
+            ?: (if (configId == SourceRegistry.SOUNDCLOUD_CONFIG_ID) SourceRegistry.directSoundCloudSource() else null)
+            ?: return null
         return attempt(source) {
-            if (source is AddonSource) {
-                source.stream(trackId, request, stereoOnly = mixOf(sourceQuality) == MIX_STEREO)
-            } else {
-                source.stream(trackId, request)
+            when (source) {
+                is AddonSource -> source.stream(trackId, request, stereoOnly = mixOf(sourceQuality) == MIX_STEREO)
+                is SoundCloudSource -> source.stream(trackId, request, forDownload = true)
+                else -> source.stream(trackId, request)
             }
         }?.copy(sourceConfigId = source.configId)
     }
@@ -208,6 +210,7 @@ object SourceResolver {
         // Resolve the pin only from the enabled list so Off means off for both
         // newly matched tracks and source-backed rows queued earlier.
         val pinned = active.firstOrNull { it.configId == configId }
+            ?: if (configId == SourceRegistry.SOUNDCLOUD_CONFIG_ID) SourceRegistry.directSoundCloudSource() else null
 
         // The upgrade path: with lossless asked for and the pinned source
         // unable to serve it, anything ranked above it that can is worth
@@ -234,14 +237,32 @@ object SourceResolver {
         }
 
         if (pinned != null) {
-            attempt(pinned) {
+            val resolved = attempt(pinned) {
                 if (picked) {
                     (pinned as AddonSource).stream(trackId, request, stereoOnly = pickedMix == MIX_STEREO)
                 } else {
                     pinned.stream(trackId, request)
                 }
+            }?.copy(sourceConfigId = pinned.configId)
+
+            if (resolved != null) {
+                val shouldUpgradePreview = resolved.isPreview &&
+                    configId == SourceRegistry.SOUNDCLOUD_CONFIG_ID &&
+                    AppSettings.soundCloudAutoMatchPreviews.value &&
+                    target.title.isNotBlank()
+                if (!shouldUpgradePreview) return resolved
+
+                val previewFallbacks = active.filterNot { it.configId == configId }
+                val fullMatch = bestAcross(previewFallbacks, target, request)
+                if (fullMatch != null && !fullMatch.second.isPreview) {
+                    TrackLog.d(
+                        TAG,
+                        "preview fallback: '${target.title}' upgraded from SoundCloud 30s preview to ${fullMatch.first.displayName}",
+                    )
+                    return fullMatch.second
+                }
+                return resolved
             }
-                ?.let { return it.copy(sourceConfigId = pinned.configId) }
         }
 
         // Last resort. A track whose own source is down is still a track the
@@ -1419,7 +1440,13 @@ object SourceResolver {
                 if (best.format.isDolbyAtmos || match.sourceQuality != ModuleSource.LOSSLESS) break
             }
             val trackId = SourceRegistry.parseTrackKey(match.videoId)?.second ?: match.videoId
-            val opened = attempt(source) { source.stream(trackId, request) } ?: continue
+            val opened = attempt(source) {
+                if (source is SoundCloudSource) {
+                    source.stream(trackId, request, forDownload = checkFileLength)
+                } else {
+                    source.stream(trackId, request)
+                }
+            } ?: continue
             // The row this URL came from knows how long the recording is; the
             // URL itself doesn't. Carried along so a caller swapping this into
             // a track already playing can check it — see [SourceStream.durationSec].

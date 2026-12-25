@@ -27,6 +27,7 @@ import androidx.compose.ui.node.requireGraphicsContext
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.util.fastCoerceAtMost
 import com.music.bitchord.ui.components.backdrop.RuntimeShaderCacheImpl
 import com.music.bitchord.ui.components.backdrop.internal.ShapeProvider
@@ -46,7 +47,10 @@ internal class HighlightElement(
     }
 
     override fun update(node: HighlightNode) {
-        node.shapeProvider = shapeProvider
+        if (node.shapeProvider != shapeProvider) {
+            node.shapeProvider = shapeProvider
+            node.invalidateCache()
+        }
         node.highlight = highlight
         node.invalidateDraw()
     }
@@ -91,7 +95,19 @@ internal class HighlightNode(
 
     private val runtimeShaderCache = RuntimeShaderCacheImpl()
 
-    private var prevStyle: HighlightStyle? = null
+    private var cacheValid = false
+    private var cachedWidth = Float.NaN
+    private var cachedHeight = Float.NaN
+    private var cachedDensity = Float.NaN
+    private var cachedFontScale = Float.NaN
+    private var cachedLayoutDirection: LayoutDirection? = null
+    private var cachedHighlightWidthDp = Float.NaN
+    private var cachedBlurRadiusDp = Float.NaN
+    private var cachedStyle: HighlightStyle? = null
+
+    fun invalidateCache() {
+        cacheValid = false
+    }
 
     override fun ContentDrawScope.draw() {
         val highlight = highlight()
@@ -107,34 +123,57 @@ internal class HighlightNode(
             val density: Density = this
             val layoutDirection = layoutDirection
 
-            val safeSize =
-                IntSize(
-                    ceil(size.width).toInt() + 2,
-                    ceil(size.height).toInt() + 2
-                )
+            val needsRecord = !cacheValid ||
+                cachedWidth != size.width ||
+                cachedHeight != size.height ||
+                cachedDensity != density.density ||
+                cachedFontScale != density.fontScale ||
+                cachedLayoutDirection != layoutDirection ||
+                cachedHighlightWidthDp != highlight.width.value ||
+                cachedBlurRadiusDp != highlight.blurRadius.value ||
+                cachedStyle != highlight.style
 
-            val outline = shapeProvider.shape.createOutline(size, layoutDirection, density)
-            val clipPath =
-                if (outline is Outline.Rounded) {
-                    clipPath ?: Path().also { clipPath = it }
-                } else {
-                    null
+            if (needsRecord) {
+                val safeSize =
+                    IntSize(
+                        ceil(size.width).toInt() + 2,
+                        ceil(size.height).toInt() + 2
+                    )
+
+                val outline = shapeProvider.shape.createOutline(size, layoutDirection, density)
+                val clipPath =
+                    if (outline is Outline.Rounded) {
+                        clipPath ?: Path().also { clipPath = it }
+                    } else {
+                        null
+                    }
+
+                configurePaint(highlight)
+
+                highlightLayer.blendMode = highlight.style.blendMode
+                highlightLayer.record(safeSize) {
+                    translate(1f, 1f) {
+                        val canvas = drawContext.canvas
+                        canvas.save()
+                        canvas.clipOutline(outline, clipPath)
+                        canvas.drawOutline(outline, paint)
+                        canvas.restore()
+                    }
                 }
 
-            configurePaint(highlight)
+                cachedWidth = size.width
+                cachedHeight = size.height
+                cachedDensity = density.density
+                cachedFontScale = density.fontScale
+                cachedLayoutDirection = layoutDirection
+                cachedHighlightWidthDp = highlight.width.value
+                cachedBlurRadiusDp = highlight.blurRadius.value
+                cachedStyle = highlight.style
+                cacheValid = true
+            }
 
             highlightLayer.alpha = highlight.alpha
             highlightLayer.blendMode = highlight.style.blendMode
-            highlightLayer.record(safeSize) {
-                translate(1f, 1f) {
-                    val canvas = drawContext.canvas
-                    canvas.save()
-                    canvas.clipOutline(outline, clipPath)
-                    canvas.drawOutline(outline, paint)
-                    canvas.restore()
-                }
-            }
-
             translate(-1f, -1f) {
                 drawLayer(highlightLayer)
             }
@@ -144,6 +183,7 @@ internal class HighlightNode(
     override fun onAttach() {
         val graphicsContext = requireGraphicsContext()
         highlightLayer = graphicsContext.createGraphicsLayer()
+        cacheValid = false
     }
 
     override fun onDetach() {
@@ -154,7 +194,8 @@ internal class HighlightNode(
         }
         clipPath = null
         runtimeShaderCache.clear()
-        prevStyle = null
+        cacheValid = false
+        cachedStyle = null
     }
 
     private fun DrawScope.configurePaint(highlight: Highlight) {

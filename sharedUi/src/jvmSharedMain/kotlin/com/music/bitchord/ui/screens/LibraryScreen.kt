@@ -118,6 +118,8 @@ fun LibraryScreen(
     deviceItems: List<ShelfItem>,
     /** The big "Library" heading; the desktop's pages carry none. */
     showTitle: Boolean = true,
+    soundCloudMode: Boolean = false,
+    sourceSwitcher: (@Composable () -> Unit)? = null,
 ) {
     val pinnedPlaylists by AppUi.host.pinnedPlaylists.collectAsStateWithLifecycle()
     val onDevice = stringResource(Res.string.on_device)
@@ -140,6 +142,15 @@ fun LibraryScreen(
                         color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.padding(horizontal = PAGE_GUTTER, vertical = 8.dp),
                     )
+                }
+            }
+            if (sourceSwitcher != null) {
+                item(key = "library-source-switcher") {
+                    androidx.compose.foundation.layout.Box(
+                        Modifier.padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 10.dp),
+                    ) {
+                        sourceSwitcher()
+                    }
                 }
             }
             if (signedIn && state is UiState.Success) {
@@ -177,11 +188,15 @@ fun LibraryScreen(
                         onNewPlaylist = onNewPlaylist,
                         onImportSpotifyPlaylist = onImportSpotifyPlaylist,
                         onShowAll = { onShowAll(emptyPlaylists) },
+                        soundCloudMode = soundCloudMode,
                     )
                 }
                 item {
                     MessageState(
-                        message = stringResource(Res.string.library_sign_in_description),
+                        message = stringResource(
+                            if (soundCloudMode) Res.string.library_sign_in_soundcloud_description
+                            else Res.string.library_sign_in_description,
+                        ),
                         actionLabel = stringResource(Res.string.sign_in),
                         onAction = onSignIn,
                     )
@@ -209,6 +224,7 @@ fun LibraryScreen(
                                 onNewPlaylist = onNewPlaylist,
                                 onImportSpotifyPlaylist = onImportSpotifyPlaylist,
                                 onShowAll = { onShowAll(emptyPlaylists) },
+                                soundCloudMode = soundCloudMode,
                             )
                         }
                     }
@@ -224,6 +240,7 @@ fun LibraryScreen(
                                     onImportSpotifyPlaylist = onImportSpotifyPlaylist,
                                     onShowAll = { onShowAll(pinnedFirst) },
                                     pinnedPlaylists = pinnedPlaylists,
+                                    soundCloudMode = soundCloudMode,
                                 )
                             } else {
                                 LibraryGridShelf(
@@ -323,13 +340,16 @@ private fun PlaylistShelf(
     onImportSpotifyPlaylist: (() -> Unit)? = null,
     onShowAll: () -> Unit,
     pinnedPlaylists: List<String> = emptyList(),
+    soundCloudMode: Boolean = false,
 ) {
     val creationCards: @Composable () -> Unit = {
         Row(horizontalArrangement = Arrangement.spacedBy(LIBRARY_GRID_SPACING)) {
             NewShelfCard(
                 icon = BitChordIcons.Plus,
                 label = stringResource(Res.string.new_playlist),
-                subtitle = stringResource(Res.string.saved_to_youtube_music),
+                subtitle = stringResource(
+                    if (soundCloudMode) Res.string.saved_to_soundcloud else Res.string.saved_to_youtube_music,
+                ),
                 onClick = onNewPlaylist,
             )
             if (onImportSpotifyPlaylist != null) {

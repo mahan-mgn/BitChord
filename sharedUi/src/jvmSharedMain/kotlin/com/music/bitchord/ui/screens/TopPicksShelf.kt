@@ -742,7 +742,8 @@ private class PersonalBrushes(val background: Brush, val layers: List<Brush>)
  */
 @Composable
 private fun PersonalStationArt(modifier: Modifier) {
-    val phase by loopPhase(STATION_PERIOD_MS)
+    // Read only inside Canvas draw so each frame invalidates drawing, not composition.
+    val phaseState = loopPhase(STATION_PERIOD_MS)
     val path = remember { Path() }
     val brushes = remember {
         SizeCache { size ->
@@ -762,6 +763,7 @@ private fun PersonalStationArt(modifier: Modifier) {
         }
     }
     Canvas(modifier.then(RetainedArt)) {
+        val phase = phaseState.value
         val w = size.width
         val h = size.height
         val cached = brushes.get(size)
@@ -799,7 +801,8 @@ private class DiscoveryBrushes(val background: Brush, val top: List<Brush>, val 
  */
 @Composable
 private fun DiscoveryStationArt(modifier: Modifier) {
-    val phase by loopPhase(STATION_PERIOD_MS)
+    // Read only inside Canvas draw so each frame invalidates drawing, not composition.
+    val phaseState = loopPhase(STATION_PERIOD_MS)
     val path = remember { Path() }
     val brushes = remember {
         SizeCache { size ->
@@ -826,6 +829,7 @@ private fun DiscoveryStationArt(modifier: Modifier) {
         }
     }
     Canvas(modifier.then(RetainedArt)) {
+        val phase = phaseState.value
         val w = size.width
         val h = size.height
         val cached = brushes.get(size)

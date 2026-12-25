@@ -107,10 +107,12 @@ fun ReplayCreditCard(
             .clip(CardShape)
             .clickable(onClick = onClick),
     ) {
+        // Smootherstep radial blobs already blend softly; skipping the redundant
+        // 34dp RenderEffect blur keeps Library scrolling light on CPU/GPU.
         MeshGradientBackground(
             palette = palette,
             trackKey = artworkUrl ?: label,
-            blurRadius = 34.dp,
+            blurRadius = 0.dp,
             animated = false,
         )
         // Deepened towards the foot, where the embossed lines are: the mesh is
@@ -119,13 +121,7 @@ fun ReplayCreditCard(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.18f),
-                        0.55f to Color.Black.copy(alpha = 0.30f),
-                        1.0f to Color.Black.copy(alpha = 0.55f),
-                    ),
-                ),
+                .background(ReplayCardScrim),
         )
 
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 16.dp)) {
@@ -302,6 +298,12 @@ private val EmbossShadow = Shadow(
     color = Color(0x99000000),
     offset = Offset(0f, 2.5f),
     blurRadius = 4f,
+)
+
+private val ReplayCardScrim = Brush.verticalGradient(
+    0.0f to Color.Black.copy(alpha = 0.18f),
+    0.55f to Color.Black.copy(alpha = 0.30f),
+    1.0f to Color.Black.copy(alpha = 0.55f),
 )
 
 private val CardShape = RoundedCornerShape(20.dp)

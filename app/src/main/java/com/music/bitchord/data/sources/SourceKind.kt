@@ -137,6 +137,16 @@ enum class SourceKind(
         rank = 2,
     ),
 
+    SOUNDCLOUD(
+        label = "SoundCloud",
+        detail = "SoundCloud search, playlists, and streams up to 160kbps AAC HLS. Catalogue matching can select remixes or covers.",
+        labels = listOf("High Quality", "160kbps AAC"),
+        needsServer = false,
+        canServeLossless = false,
+        worthPrefetching = true,
+        rank = 3,
+    ),
+
     /**
      * The source the app was built on, listed here so it always has a fixed
      * place: second, behind the module source. It cannot be removed — see
@@ -150,7 +160,7 @@ enum class SourceKind(
         labels = listOf("Lossy", "Full catalogue", "Radio"),
         needsServer = false,
         canServeLossless = false,
-        rank = 3,
+        rank = 4,
     ),
     ;
 

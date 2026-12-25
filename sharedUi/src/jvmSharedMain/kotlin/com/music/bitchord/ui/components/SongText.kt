@@ -1,14 +1,17 @@
 package com.music.bitchord.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -196,3 +199,23 @@ fun ExplicitBadge(color: Color, modifier: Modifier = Modifier) {
 private val BADGE_LETTER_SIZE = 9.5.sp
 private const val BADGE_CAP_SHARE = 0.52f
 private const val CAP_HEIGHT = 0.705f
+
+/** Compact pill marking a 30-second snipped SoundCloud Go+ preview track. */
+@Composable
+fun PreviewBadge(modifier: Modifier = Modifier) {
+    Text(
+        text = "30s Preview",
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.3.sp,
+        ),
+        color = Color(0xFFFF5500),
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier
+            .background(Color(0xFFFF5500).copy(alpha = 0.14f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+    )
+}

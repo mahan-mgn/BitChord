@@ -36,10 +36,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.unit.Dp
@@ -48,6 +50,7 @@ import com.music.bitchord.data.settings.MixBlend
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 
 /**
@@ -104,10 +107,27 @@ fun ThinSlider(
      * are — see [vibrantChrome]. The colours are then the dodge's ink.
      */
     vibrant: Boolean = false,
+    /** Normalized 0..1 amplitude samples for SoundCloud waveform scrubbing. */
+    waveform: List<Float> = emptyList(),
+    /** Normalized 0..1 positions for timed comment tick markers along the waveform foot. */
+    commentFractions: List<Float> = emptyList(),
+    /** Invoked when the listener taps directly on a timed comment marker dot. */
+    onCommentMarkerClick: ((Float) -> Unit)? = null,
 ) {
     var dragging by remember { mutableStateOf(false) }
+    val hasWaveform = waveform.isNotEmpty()
+    val latestHasWaveform by rememberUpdatedState(hasWaveform)
+    val latestCommentFractions by rememberUpdatedState(commentFractions)
+    val latestOnCommentMarkerClick by rememberUpdatedState(onCommentMarkerClick)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
     val height by animateDpAsState(
-        targetValue = if (dragging) activeHeight else idleHeight,
+        targetValue = when {
+            hasWaveform && dragging -> 30.dp
+            hasWaveform -> 24.dp
+            dragging -> activeHeight
+            else -> idleHeight
+        },
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMediumLow,
@@ -156,16 +176,56 @@ fun ThinSlider(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            // Generous invisible touch target — the visible bar is only ~7dp.
-            .height(activeHeight + 22.dp)
+            // Generous invisible touch target — the visible bar is only ~7dp (or ~24dp for waveforms).
+            .height(maxOf(activeHeight + 22.dp, if (hasWaveform) 46.dp else activeHeight + 22.dp))
             // One gesture loop for both taps and drags. Two separate detectors
             // — a drag one plus a tap one — meant taps never landed: the drag
             // detector took the pointer and a tap has no drag to report.
             .pointerInput(Unit) {
+                val markerHitX = 12.dp.toPx()
+                val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    val markerCallback = latestOnCommentMarkerClick
+                    val fractions = latestCommentFractions
+                    val nearMarker = if (latestHasWaveform && markerCallback != null && fractions.isNotEmpty() &&
+                        down.position.y >= size.height * 0.58f
+                    ) {
+                        fractions.minByOrNull { abs(it * size.width - down.position.x) }
+                            ?.takeIf { abs(it * size.width - down.position.x) <= markerHitX }
+                    } else {
+                        null
+                    }
+
+                    if (nearMarker != null) {
+                        var movedPastSlop = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!pointer.pressed) {
+                                pointer.consume()
+                                break
+                            }
+                            if (!movedPastSlop && (pointer.position - down.position).getDistance() > slop) {
+                                movedPastSlop = true
+                                dragging = true
+                            }
+                            if (movedPastSlop && pointer.positionChanged()) {
+                                latestOnValueChange((pointer.position.x / size.width).coerceIn(0f, 1f))
+                                pointer.consume()
+                            }
+                        }
+                        if (movedPastSlop) {
+                            dragging = false
+                            latestOnValueChangeFinished?.invoke()
+                        } else {
+                            markerCallback?.invoke(nearMarker)
+                        }
+                        return@awaitEachGesture
+                    }
+
                     dragging = true
-                    onValueChange((down.position.x / size.width).coerceIn(0f, 1f))
+                    latestOnValueChange((down.position.x / size.width).coerceIn(0f, 1f))
 
                     while (true) {
                         val event = awaitPointerEvent()
@@ -175,13 +235,13 @@ fun ThinSlider(
                             break
                         }
                         if (pointer.positionChanged()) {
-                            onValueChange((pointer.position.x / size.width).coerceIn(0f, 1f))
+                            latestOnValueChange((pointer.position.x / size.width).coerceIn(0f, 1f))
                             pointer.consume()
                         }
                     }
 
                     dragging = false
-                    onValueChangeFinished?.invoke()
+                    latestOnValueChangeFinished?.invoke()
                 }
             },
         contentAlignment = Alignment.Center,
@@ -192,6 +252,59 @@ fun ThinSlider(
                 .height(height)
                 .vibrantChrome(vibrant),
         ) {
+            val cover = if (dragging) 0f else mixPulse?.cover ?: 0f
+            val base = value.coerceIn(0f, 1f)
+            val fraction = base + (1f - base) * cover
+            val filled = size.width * fraction * fillFactor
+            val activeAlpha = if (dragging) activeColor.alpha else mixPulse?.alpha(activeColor.alpha) ?: activeColor.alpha
+
+            if (waveform.isNotEmpty() && fillFactor > 0.05f) {
+                val barCount = waveform.size
+                val gap = 1.5.dp.toPx().coerceAtMost(size.width / (barCount * 3f))
+                val step = size.width / barCount
+                val barWidth = (step - gap).coerceAtLeast(1.dp.toPx())
+                val barAreaHeight = (size.height - 4.dp.toPx()).coerceAtLeast(6.dp.toPx())
+                val barRadius = CornerRadius(barWidth / 2f)
+
+                for (i in 0 until barCount) {
+                    val amp = waveform[i].coerceIn(0.08f, 1f)
+                    val h = (barAreaHeight * amp).coerceAtLeast(barWidth)
+                    drawRoundRect(
+                        color = inactiveColor,
+                        topLeft = Offset(i * step, barAreaHeight - h),
+                        size = Size(barWidth, h),
+                        cornerRadius = barRadius,
+                    )
+                }
+
+                if (filled > 0f) {
+                    clipRect(left = 0f, top = 0f, right = filled.coerceAtMost(size.width), bottom = size.height) {
+                        for (i in 0 until barCount) {
+                            val amp = waveform[i].coerceIn(0.08f, 1f)
+                            val h = (barAreaHeight * amp).coerceAtLeast(barWidth)
+                            drawRoundRect(
+                                color = activeColor.copy(alpha = activeAlpha),
+                                topLeft = Offset(i * step, barAreaHeight - h),
+                                size = Size(barWidth, h),
+                                cornerRadius = barRadius,
+                            )
+                        }
+                    }
+                }
+
+                val dotRadius = if (onCommentMarkerClick != null) 2.dp.toPx() else 1.4.dp.toPx()
+                val dotY = size.height - dotRadius
+                for (cf in commentFractions) {
+                    val cx = (size.width * cf.coerceIn(0.01f, 0.99f))
+                    drawCircle(
+                        color = Color(0xFFFF7733).copy(alpha = if (onCommentMarkerClick != null) 0.95f else 0.85f),
+                        radius = dotRadius,
+                        center = Offset(cx, dotY),
+                    )
+                }
+                return@Canvas
+            }
+
             val radius = CornerRadius(size.height / 2f)
             drawRoundRect(color = inactiveColor, cornerRadius = radius)
             // Between the two track colours, and drawn *under* the played fill:
@@ -237,20 +350,15 @@ fun ThinSlider(
             // incoming alike, and it is the fill's opacity that carries the mix:
             // brightest on each beat, easing down between them over the unplayed
             // track colour. A drag in progress always shows the finger.
-            val cover = if (dragging) 0f else mixPulse?.cover ?: 0f
-            val base = value.coerceIn(0f, 1f)
-            val fraction = base + (1f - base) * cover
             // Scaled by [fillFactor]: retracted to nothing while the sheen
             // runs (two white signals on one bar would read as progress
             // fighting the wait) and slid back in when the switch lands. The
             // capsule's minimum width rides the same factor, so the nub at
             // zero progress retires with the fill instead of sitting as a
             // dot under the sheen.
-            val filled = size.width * fraction * fillFactor
             if (filled > 0f) {
-                val alpha = if (dragging) activeColor.alpha else mixPulse?.alpha(activeColor.alpha) ?: activeColor.alpha
                 drawRoundRect(
-                    color = activeColor.copy(alpha = alpha),
+                    color = activeColor.copy(alpha = activeAlpha),
                     size = Size(
                         filled.coerceAtLeast(size.height * fillFactor).coerceAtMost(size.width),
                         size.height,

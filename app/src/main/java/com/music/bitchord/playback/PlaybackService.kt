@@ -1307,6 +1307,7 @@ class PlaybackService : MediaLibraryService() {
             // stop being told about play: its sampler measures the gap between
             // ticks, and an unclosed one across a pause is an afternoon on the
             // lock screen arriving as an afternoon of listening.
+            if (!isPlaying) PlaybackTracker.onPaused()
             if (!isPlaying) ListeningRecorder.onStopped()
             if (!isPlaying) resonanceThresholdJob?.cancel()
 
@@ -2256,11 +2257,13 @@ class PlaybackService : MediaLibraryService() {
                 }
                 mediaId?.let {
                     StreamContainer.served(it, resolvedUrl)
-                    if (reopenManifests && DirectSourceGate.isActive() &&
-                        dataSpec.uri.scheme == "bitchord" && dataSpec.uri.host == "watch" &&
-                        QualityUpgrade.cacheTag(dataSpec.uri) == null &&
+                    if (reopenManifests &&
+                        dataSpec.uri.scheme == "bitchord" &&
                         !StreamContainer.hasManifestReopenMarker(dataSpec.uri.toString()) &&
-                        StreamContainer.isManifest(resolvedUrl)
+                        StreamContainer.isManifest(resolvedUrl) &&
+                        (dataSpec.uri.authority == "source" ||
+                            (DirectSourceGate.isActive() && dataSpec.uri.host == "watch" &&
+                                QualityUpgrade.cacheTag(dataSpec.uri) == null))
                     ) {
                         // Media3 has already chosen the source for the virtual URI.
                         // Rebuild it with the declared MIME before opening the URL.
@@ -2717,12 +2720,28 @@ class PlaybackService : MediaLibraryService() {
      * against, unless it uses device likes, which are kept in the
      * device's own Liked playlist instead (see [OfflinePlaylists]).
      */
-    private fun canLike(item: MediaItem?): Boolean =
-        item != null && (SignedIn.state(this).value || item.toSong().usesDeviceLikes(signedIn = false))
+    private fun canLike(item: MediaItem?): Boolean {
+        item ?: return false
+        val song = item.toSong()
+        if (com.music.bitchord.data.soundcloud.SoundCloudService.isSoundCloudTrack(song.videoId)) {
+            return com.music.bitchord.data.soundcloud.SoundCloudRepository.isSignedIn() ||
+                song.usesDeviceLikes(signedIn = false)
+        }
+        return SignedIn.state(this).value || song.usesDeviceLikes(signedIn = false)
+    }
 
     /** Whether [item] is liked, by whichever of the two records owns it. */
     private fun isLiked(item: MediaItem?): Boolean {
         val song = item?.toSong() ?: return false
+        val scId = com.music.bitchord.data.soundcloud.SoundCloudService.extractTrackId(song.videoId)
+        if (scId != null && com.music.bitchord.data.soundcloud.SoundCloudRepository.isSignedIn()) {
+            val override = LikeState.overrides.value[song.videoId]
+            return if (override != null) {
+                override == LikeStatus.LIKE
+            } else {
+                com.music.bitchord.data.soundcloud.SoundCloudRepository.isTrackLiked(scId)
+            }
+        }
         // Downloaded YouTube tracks retain their account identity.
         return if (song.usesDeviceLikes(SignedIn.state(this).value)) {
             OfflinePlaylists.isLiked(song)
@@ -4708,13 +4727,18 @@ class PlaybackService : MediaLibraryService() {
         com.music.bitchord.connect.LanConnect.announceLike(videoId, target)
         refreshCustomLayouts()
         favoriteActionJob = scope.launch {
-            YtMusicRepository.rate(videoId, target)
-                .onFailure {
-                    LikeState.set(videoId, previous)
-                    com.music.bitchord.connect.LanConnect.announceLike(videoId, previous)
-                    refreshCustomLayouts()
-                    TrackLog.w("BitChord", "notification favorite failed: ${it.message}", about = videoId)
-                }
+            val scTrackId = com.music.bitchord.data.soundcloud.SoundCloudService.extractTrackId(videoId)
+            val result = if (scTrackId != null) {
+                com.music.bitchord.data.soundcloud.SoundCloudRepository.setTrackLike(scTrackId, target == LikeStatus.LIKE)
+            } else {
+                YtMusicRepository.rate(videoId, target)
+            }
+            result.onFailure {
+                LikeState.set(videoId, previous)
+                com.music.bitchord.connect.LanConnect.announceLike(videoId, previous)
+                refreshCustomLayouts()
+                TrackLog.w("BitChord", "notification favorite failed: ${it.message}", about = videoId)
+            }
         }
     }
 
@@ -4885,7 +4909,8 @@ class PlaybackService : MediaLibraryService() {
     )
 
     private fun registerCurrentPlay() {
-        player?.currentMediaItem?.mediaId?.let(PlaybackTracker::onPlaying)
+        val item = player?.currentMediaItem ?: return
+        PlaybackTracker.onPlaying(item.mediaId, item.toSong().playbackSourceId)
     }
 
     /**
@@ -5722,7 +5747,7 @@ class PlaybackService : MediaLibraryService() {
         // A track the listener picked from an addon is that addon's or nothing:
         // a YouTube Opus copy under it is a different, lesser recording they
         // did not ask for. Let the ordinary retry/skip path deal with it.
-        if (playbackUri.authority == "source") return false
+        if (playbackUri.authority == "source" && SourceResolver.isPickedAddonRow(playbackUri)) return false
         val videoId = playbackUri.getQueryParameter("v")
         val substituted = videoId?.let(StreamChoice::isSubstitute) == true
         if (!PlaybackFallback.isAlternative(playbackUri.toString(), substituted)) return false
@@ -7872,10 +7897,16 @@ class PlaybackService : MediaLibraryService() {
         // started from the widget or a restart has none until something seeds
         // it. Unknown is not "not liked", so keep what was last published for
         // this same track rather than emptying a heart that was right.
-        val liked = (if (song.usesDeviceLikes(SignedIn.state(this).value)) OfflinePlaylists.isLiked(song) else null)
-            ?: LikeState.overrides.value[song.videoId]?.let { it == LikeStatus.LIKE }
-            ?: MediaWidgetSnapshot.load(this).takeIf { it.mediaId == song.videoId }?.isLiked
-            ?: false
+        val scTrackId = com.music.bitchord.data.soundcloud.SoundCloudService.extractTrackId(song.videoId)
+        val liked = if (scTrackId != null && com.music.bitchord.data.soundcloud.SoundCloudRepository.isSignedIn()) {
+            LikeState.overrides.value[song.videoId]?.let { it == LikeStatus.LIKE }
+                ?: com.music.bitchord.data.soundcloud.SoundCloudRepository.isTrackLiked(scTrackId)
+        } else {
+            (if (song.usesDeviceLikes(SignedIn.state(this).value)) OfflinePlaylists.isLiked(song) else null)
+                ?: LikeState.overrides.value[song.videoId]?.let { it == LikeStatus.LIKE }
+                ?: MediaWidgetSnapshot.load(this).takeIf { it.mediaId == song.videoId }?.isLiked
+                ?: false
+        }
         val reported: Player = mediaSession?.player ?: exoPlayer
         val snapshot = MediaWidgetSnapshot(
             mediaId = song.videoId,
@@ -10736,8 +10767,10 @@ class PlaybackService : MediaLibraryService() {
                     ?.takeIf(::canLike)
                     ?.let { item ->
                         val song = item.toSong()
-                        // Device likes do not send a YouTube rating.
-                        if (song.usesDeviceLikes(SignedIn.state(this@PlaybackService).value)) {
+                        val scSignedIn = com.music.bitchord.data.soundcloud.SoundCloudService.isSoundCloudTrack(song.videoId) &&
+                            com.music.bitchord.data.soundcloud.SoundCloudRepository.isSignedIn()
+                        // Device likes do not send a YouTube or SoundCloud rating.
+                        if (!scSignedIn && song.usesDeviceLikes(SignedIn.state(this@PlaybackService).value)) {
                             OfflinePlaylists.toggleLike(song)
                         } else {
                             toggleFavoriteFromNotification(item.mediaId)

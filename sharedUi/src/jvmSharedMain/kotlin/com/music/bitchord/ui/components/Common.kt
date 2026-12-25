@@ -31,6 +31,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import kotlinx.coroutines.delay
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -81,6 +82,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -378,16 +380,19 @@ fun SwipeToQueueBox(
 
     val haptics = rememberHaptics()
     val swipeStateHolder = remember { mutableStateOf<SwipeToDismissBoxState?>(null) }
-    var boxWidth by remember { mutableFloatStateOf(0f) }
+    // Plain holder (not Compose state): updating row width on layout must not
+    // trigger a second recomposition or restart LaunchedEffect on every row
+    // that scrolls into view.
+    val boxWidth = remember { FloatArray(1) }
 
     val currentOnSwipeToQueue by rememberUpdatedState(onSwipeToQueue)
 
     val swipeState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             if (value != SwipeToDismissBoxValue.Settled && currentOnSwipeToQueue != null) {
-                val offset = try { swipeStateHolder.value?.requireOffset() ?: 0f } catch (e: Exception) { 0f }
+                val offset = safeSwipeOffset(swipeStateHolder.value)
                 // Only queue if the physical drag reached half the box width, ignoring short accidental flings.
-                if (abs(offset) >= boxWidth * 0.45f) {
+                if (boxWidth[0] > 0f && abs(offset) >= boxWidth[0] * 0.45f) {
                     haptics.play(Haptic.Select)
                     currentOnSwipeToQueue?.invoke()
                 }
@@ -402,12 +407,13 @@ fun SwipeToQueueBox(
     // *commits* past 45% of the width — so without this the label is a promise
     // the finger can't check. One light tick at the crossing is the whole point:
     // let go now and it queues.
-    LaunchedEffect(swipeState, boxWidth) {
-        if (boxWidth <= 0f) return@LaunchedEffect
-        val armAt = boxWidth * 0.45f
+    LaunchedEffect(swipeState) {
         var armed = false
-        snapshotFlow { try { swipeState.requireOffset() } catch (e: Exception) { 0f } }
+        snapshotFlow { safeSwipeOffset(swipeState) }
             .collect { offset ->
+                val width = boxWidth[0]
+                if (width <= 0f) return@collect
+                val armAt = width * 0.45f
                 val travelled = abs(offset)
                 when {
                     !armed && travelled >= armAt -> {
@@ -424,7 +430,7 @@ fun SwipeToQueueBox(
 
     SwipeToDismissBox(
         state = swipeState,
-        modifier = modifier.onSizeChanged { boxWidth = it.width.toFloat() },
+        modifier = modifier.onSizeChanged { boxWidth[0] = it.width.toFloat() },
         backgroundContent = { QueueSwipeBackground(swipeState) },
     ) {
         content()
@@ -432,14 +438,30 @@ fun SwipeToQueueBox(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+private fun safeSwipeOffset(state: SwipeToDismissBoxState?): Float {
+    state ?: return 0f
+    return try {
+        state.requireOffset()
+    } catch (_: IllegalStateException) {
+        0f
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QueueSwipeBackground(swipeState: SwipeToDismissBoxState) {
+    // Only subscribe to swipeToPlayNext and compose the icons/labels once the
+    // row actually starts moving — unswiped rows in long lists pay nothing.
+    val visible by remember(swipeState) {
+        derivedStateOf { abs(safeSwipeOffset(swipeState)) > 0.5f }
+    }
+    if (!visible) return
     val playNext by AppUi.host.swipeToPlayNext.collectAsStateWithLifecycle()
     Row(
         modifier = Modifier
             .fillMaxSize()
             .drawWithContent {
-                val offset = try { swipeState.requireOffset() } catch (e: Exception) { 0f }
+                val offset = safeSwipeOffset(swipeState)
                 if (offset > 0f) {
                     clipRect(left = 0f, top = 0f, right = offset, bottom = size.height) {
                         this@drawWithContent.drawContent()
@@ -571,11 +593,18 @@ private fun SongRowContent(
         // whatever its digit count.
         Spacer(Modifier.width(if (trackNumber == null) 14.dp else PAGE_GUTTER))
         Column(Modifier.weight(1f)) {
-            ExplicitSongTitle(
-                song = song,
-                style = MaterialTheme.typography.titleMedium,
-                color = titleColor,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ExplicitSongTitle(
+                    song = song,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = titleColor,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (song.isPreview) {
+                    Spacer(Modifier.width(6.dp))
+                    PreviewBadge()
+                }
+            }
             Spacer(Modifier.height(2.dp))
             val subtitle = listOfNotNull(
                 song.artist.takeIf { it.isNotBlank() },
@@ -857,6 +886,7 @@ fun SignInBanner(
      * under a scroll, or under the player where nobody sees it.
      */
     motion: Boolean = true,
+    soundCloudMode: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -872,20 +902,22 @@ fun SignInBanner(
             .clip(RoundedCornerShape(22.dp))
             .clickable(interactionSource = interaction, indication = null, onClick = onSignIn),
     ) {
-        // A card is a few hundred dp the reader is looking straight at, which
-        // is the case the mesh lets keep moving — see its `continuous` note.
+        // Avoid continuous 36dp full-card blur on Home while idle: the smooth
+        // smootherstep radial gradients settle softly and still cycle palettes.
         MeshGradientBackground(
             palette = cyclingMeshPalette(WelcomeMeshPalettes, running = motion),
             modifier = Modifier.matchParentSize(),
-            continuous = true,
+            continuous = false,
             paused = !motion,
             driftMillis = 6_000,
-            blurRadius = 36.dp,
+            blurRadius = 0.dp,
             colorFadeMillis = MESH_CYCLE_MILLIS,
         )
         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 18.dp)) {
             Text(
-                text = stringResource(Res.string.sign_in_youtube_music),
+                text = stringResource(
+                    if (soundCloudMode) Res.string.sign_in_soundcloud else Res.string.sign_in_youtube_music,
+                ),
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.W800,
                 color = Color.White,
@@ -898,14 +930,25 @@ fun SignInBanner(
                     .padding(start = 16.dp, end = 20.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Image(
-                    painter = painterResource(Res.drawable.ic_google_g),
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (soundCloudMode) {
+                    Icon(
+                        imageVector = Icons.Rounded.Cloud,
+                        contentDescription = null,
+                        tint = Color(0xFFFF5500),
+                        modifier = Modifier.size(18.dp),
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(Res.drawable.ic_google_g),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = stringResource(Res.string.sign_in_with_google),
+                    text = stringResource(
+                        if (soundCloudMode) Res.string.sign_in_with_soundcloud else Res.string.sign_in_with_google,
+                    ),
                     style = MaterialTheme.typography.titleMedium,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.W700,

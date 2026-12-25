@@ -76,9 +76,12 @@ import com.music.bitchord.data.model.ROW_ART_PX
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.UserPlaylist
 import com.music.bitchord.data.model.artworkAt
+import com.music.bitchord.data.soundcloud.SOUNDCLOUD_PLAYLIST_PREFIX
+import com.music.bitchord.data.soundcloud.SoundCloudService
 import com.music.bitchord.ui.components.thumbnailBorder
 import com.music.bitchord.ui.icons.BitChordIcons
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -547,19 +550,23 @@ private fun NewPlaylistForm(
 internal fun RenamePlaylistForm(
     playlist: UserPlaylist,
     onBack: () -> Unit,
-    onRename: (String) -> Unit,
+    onRename: (String, Boolean?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isSoundCloud = playlist.browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX)
+    val initialPublic = playlist.isPublic ?: true
     var name by remember { mutableStateOf(playlist.title) }
+    var isPublic by remember { mutableStateOf(initialPublic) }
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
 
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
+    val changed = name.isNotBlank() && (name.trim() != playlist.title || (isSoundCloud && isPublic != initialPublic))
     val submit: () -> Unit = {
-        if (name.isNotBlank()) {
+        if (changed) {
             focusManager.clearFocus()
-            onRename(name)
+            onRename(name, if (isSoundCloud) isPublic else null)
         }
     }
 
@@ -584,7 +591,7 @@ internal fun RenamePlaylistForm(
                 )
             }
             Text(
-                text = stringResource(R.string.rename_playlist),
+                text = stringResource(if (isSoundCloud) R.string.edit_playlist else R.string.rename_playlist),
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.weight(1f),
@@ -615,14 +622,34 @@ internal fun RenamePlaylistForm(
                     .focusRequester(focusRequester),
             )
         }
+        if (isSoundCloud) {
+            SheetHeading(stringResource(R.string.who_can_see_it).uppercase(Locale.getDefault()))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(PlaylistPrivacy.PUBLIC, PlaylistPrivacy.PRIVATE).forEach { option ->
+                    val optionPublic = option == PlaylistPrivacy.PUBLIC
+                    PrivacyPill(
+                        icon = option.icon,
+                        label = option.label,
+                        selected = isPublic == optionPublic,
+                        onClick = { isPublic = optionPublic },
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
         Button(
             onClick = submit,
-            enabled = name.isNotBlank() && name != playlist.title,
+            enabled = changed,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 22.dp),
         ) {
-            Text(stringResource(R.string.save_name))
+            Text(stringResource(if (isSoundCloud) R.string.save else R.string.save_name))
         }
         Spacer(Modifier.height(28.dp))
     }
@@ -681,3 +708,253 @@ private fun PrivacyPill(
         )
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddSoundCloudTracksSheet(
+    playlist: UserPlaylist,
+    existingVideoIds: Set<String>,
+    onDismiss: () -> Unit,
+    onAddSongs: (List<Song>) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var results by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedMap by remember { mutableStateOf<Map<String, Song>>(emptyMap()) }
+
+    LaunchedEffect(query) {
+        val q = query.trim()
+        if (q.isBlank()) {
+            results = emptyList()
+            searching = false
+            return@LaunchedEffect
+        }
+        searching = true
+        delay(280)
+        val res = runCatching { SoundCloudService.searchTracks(q, limit = 25) }.getOrNull()
+        results = res?.map { it.toSong() }.orEmpty()
+        searching = false
+    }
+
+    val close: () -> Unit = {
+        focusManager.clearFocus()
+        scope.launch {
+            sheetState.hide()
+            onDismiss()
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.background,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .imePadding()
+                .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
+        ) {
+            SheetTopBar(
+                leadingIcon = SfIcons.Close,
+                leadingDescription = stringResource(R.string.close),
+                onLeading = close,
+                confirmDescription = stringResource(R.string.add_tracks),
+                confirmEnabled = selectedIds.isNotEmpty(),
+                onConfirm = {
+                    val picks = selectedIds.mapNotNull { selectedMap[it] }
+                    if (picks.isNotEmpty()) {
+                        onAddSongs(picks)
+                    }
+                    close()
+                },
+                title = {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.add_tracks),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = playlist.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 14.dp)
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(11.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.search_soundcloud_tracks_hint),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = MaterialTheme.colorScheme.onBackground,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .clickable { query = "" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.clear_name),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(340.dp),
+            ) {
+                when {
+                    query.isBlank() -> {
+                        Text(
+                            text = stringResource(R.string.add_tracks_prompt),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 24.dp),
+                        )
+                    }
+                    searching -> {
+                        CircularProgressIndicator(
+                            modifier = Modifier.align(Alignment.Center),
+                            strokeWidth = 2.5.dp,
+                        )
+                    }
+                    results.isEmpty() -> {
+                        Text(
+                            text = stringResource(R.string.soundcloud_empty_tracks),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 24.dp),
+                        )
+                    }
+                    else -> {
+                        LazyColumn(
+                            state = rememberLazyListState(),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(results, key = { it.videoId }) { song ->
+                                val alreadyIn = song.videoId in existingVideoIds
+                                val checked = song.videoId in selectedIds
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !alreadyIn) {
+                                            if (checked) {
+                                                selectedIds = selectedIds - song.videoId
+                                            } else {
+                                                selectedIds = selectedIds + song.videoId
+                                                selectedMap = selectedMap + (song.videoId to song)
+                                            }
+                                        }
+                                        .padding(horizontal = 22.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = if (checked || alreadyIn) {
+                                            Icons.Rounded.CheckCircle
+                                        } else {
+                                            Icons.Rounded.RadioButtonUnchecked
+                                        },
+                                        contentDescription = null,
+                                        tint = when {
+                                            alreadyIn -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                            checked -> MaterialTheme.colorScheme.primary
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    AsyncImage(
+                                        model = song.artworkAt(ROW_ART_PX),
+                                        contentDescription = null,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .thumbnailBorder(RoundedCornerShape(6.dp)),
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = song.title,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = song.artist,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (alreadyIn) {
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = stringResource(R.string.saved),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

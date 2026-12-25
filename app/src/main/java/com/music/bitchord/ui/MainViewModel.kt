@@ -19,6 +19,7 @@ import com.music.bitchord.playback.ChristmasProgress
 import com.music.bitchord.data.TopPicks
 import com.music.bitchord.data.AppleArtistPhotos
 import com.music.bitchord.data.model.ArtistRef
+import com.music.bitchord.data.model.BrowseItem
 import com.music.bitchord.data.model.TopPick
 import com.music.bitchord.data.stats.ListeningStats
 import com.music.bitchord.data.stats.ReplayPeriod
@@ -35,6 +36,16 @@ import com.music.bitchord.data.spotify.SPOTIFY_PAGE_PREFIX
 import com.music.bitchord.data.spotify.SpotifyImporter
 import com.music.bitchord.data.spotify.SpotifyLibrary
 import com.music.bitchord.data.spotify.SpotifyTrack
+import com.music.bitchord.data.soundcloud.SOUNDCLOUD_ARTIST_PREFIX
+import com.music.bitchord.data.soundcloud.SOUNDCLOUD_GENRE_PREFIX
+import com.music.bitchord.data.soundcloud.SOUNDCLOUD_PLAYLIST_PREFIX
+import com.music.bitchord.data.soundcloud.SOUNDCLOUD_RELATED_PREFIX
+import com.music.bitchord.data.soundcloud.SOUNDCLOUD_STATION_PREFIX
+import com.music.bitchord.data.soundcloud.SoundCloudPlaylist
+import com.music.bitchord.data.soundcloud.SoundCloudRepository
+import com.music.bitchord.data.soundcloud.SoundCloudService
+import com.music.bitchord.data.soundcloud.SoundCloudTrack
+import com.music.bitchord.data.model.CatalogSource
 import com.music.bitchord.data.lyrics.EmbeddedLyrics
 import com.music.bitchord.data.lyrics.LyricLine
 import com.music.bitchord.data.lyrics.LyricsRepository
@@ -63,6 +74,7 @@ import com.music.bitchord.data.model.PlaylistPrivacy
 import com.music.bitchord.data.model.SearchFilter
 import com.music.bitchord.data.model.SearchResult
 import com.music.bitchord.data.model.ShelfItem
+import com.music.bitchord.data.model.ShelfLayout
 import com.music.bitchord.data.model.KeyedMix
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.SongMenu
@@ -119,8 +131,8 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-/** What the Search tab searches: YouTube Music, or the Local Music folder on this device. */
-enum class SearchSource { YOUTUBE, LIBRARY, ADDONS }
+/** What the Search tab searches: YouTube Music, Local Music, Addons, or SoundCloud. */
+enum class SearchSource { YOUTUBE, LIBRARY, ADDONS, SOUNDCLOUD }
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -211,6 +223,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _moodGenreShelves = MutableStateFlow<UiState<List<HomeShelf>>>(UiState.Loading)
     val moodGenreShelves: StateFlow<UiState<List<HomeShelf>>> = _moodGenreShelves.asStateFlow()
+    private val _moodGenreLoadingMore = MutableStateFlow(false)
+    val moodGenreLoadingMore: StateFlow<Boolean> = _moodGenreLoadingMore.asStateFlow()
+    private var moodGenreContinuation: String? = null
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
@@ -273,6 +288,61 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _addonResults = MutableStateFlow<UiState<List<Song>>?>(null)
     val addonResults: StateFlow<UiState<List<Song>>?> = _addonResults.asStateFlow()
     private var addonSearchJob: Job? = null
+
+    private val _soundCloudResults = MutableStateFlow<UiState<List<SearchResult>>?>(null)
+    val soundCloudResults: StateFlow<UiState<List<SearchResult>>?> = _soundCloudResults.asStateFlow()
+    private val _soundCloudFilter = MutableStateFlow(SearchFilter.ALL)
+    val soundCloudFilter: StateFlow<SearchFilter> = _soundCloudFilter.asStateFlow()
+    private val _soundCloudSearchLoadingMore = MutableStateFlow(false)
+    val soundCloudSearchLoadingMore: StateFlow<Boolean> = _soundCloudSearchLoadingMore.asStateFlow()
+    private var soundCloudSearchOffset = 0
+    private var soundCloudSearchHasMore = false
+    private var soundCloudSearchQuery = ""
+    private var soundCloudSearchJob: Job? = null
+
+    val catalogSource: StateFlow<CatalogSource> = AppSettings.catalogSource
+    val soundCloudMe = SoundCloudRepository.me
+    val soundCloudLikedTrackIds = SoundCloudRepository.likedTrackIds
+    val soundCloudRepostedTrackIds = SoundCloudRepository.repostedTrackIds
+    val soundCloudFollowingIds = SoundCloudRepository.followingIds
+    val soundCloudOwnedPlaylists = SoundCloudRepository.ownedPlaylists
+    val soundCloudOwnedPlaylistIds = SoundCloudRepository.ownedPlaylistIds
+
+    private val _soundCloudHome = MutableStateFlow<UiState<List<HomeShelf>>>(UiState.Loading)
+    val soundCloudHome: StateFlow<UiState<List<HomeShelf>>> = _soundCloudHome.asStateFlow()
+    val soundCloudHomeChips: List<HomeChip> = SoundCloudRepository.HOME_CHIPS
+    private val _selectedSoundCloudHomeChip = MutableStateFlow<HomeChip?>(null)
+    val selectedSoundCloudHomeChip: StateFlow<HomeChip?> = _selectedSoundCloudHomeChip.asStateFlow()
+    private val _soundCloudHomeChipFeed = MutableStateFlow<UiState<List<HomeShelf>>>(UiState.Loading)
+    val soundCloudHomeChipFeed: StateFlow<UiState<List<HomeShelf>>> = _soundCloudHomeChipFeed.asStateFlow()
+    private val _soundCloudHomeLoadingMore = MutableStateFlow(false)
+    val soundCloudHomeLoadingMore: StateFlow<Boolean> = _soundCloudHomeLoadingMore.asStateFlow()
+    private val _soundCloudHomeChipLoadingMore = MutableStateFlow(false)
+    val soundCloudHomeChipLoadingMore: StateFlow<Boolean> = _soundCloudHomeChipLoadingMore.asStateFlow()
+    private var soundCloudHomeContinuation: String? = null
+    private var soundCloudHomeChipContinuation: String? = null
+    private var soundCloudHomeRequested = false
+    private var soundCloudHomeChipJob: Job? = null
+
+    private val _soundCloudExplore = MutableStateFlow<UiState<List<MoodGenreSection>>>(UiState.Loading)
+    val soundCloudExplore: StateFlow<UiState<List<MoodGenreSection>>> = _soundCloudExplore.asStateFlow()
+    private var soundCloudExploreRequested = false
+
+    private val _soundCloudMixes = MutableStateFlow<UiState<List<KeyedMix>>>(UiState.Loading)
+    val soundCloudMixes: StateFlow<UiState<List<KeyedMix>>> = _soundCloudMixes.asStateFlow()
+    private var soundCloudMixesRequested = false
+
+    private val _soundCloudLibrary = MutableStateFlow<UiState<LibraryPage>>(UiState.Loading)
+    val soundCloudLibrary: StateFlow<UiState<LibraryPage>> = _soundCloudLibrary.asStateFlow()
+    private var soundCloudLibraryRequested = false
+    private var soundCloudLibraryStale = false
+
+    private fun markSoundCloudLibraryStale() {
+        soundCloudLibraryStale = true
+    }
+
+    private val _soundCloudRefreshing = MutableStateFlow(emptySet<Feed>())
+    val soundCloudRefreshing: StateFlow<Set<Feed>> = _soundCloudRefreshing.asStateFlow()
 
     /** The words typed into the Addons search before, newest first. */
     val addonSearchHistory: StateFlow<List<String>> = SearchHistory.addonRecent
@@ -664,6 +734,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val _detailStack = MutableStateFlow<List<DetailPage>>(emptyList())
     val detailStack: StateFlow<List<DetailPage>> = _detailStack.asStateFlow()
+    private val _detailLoadingMore = MutableStateFlow<Set<String>>(emptySet())
+    val detailLoadingMore: StateFlow<Set<String>> = _detailLoadingMore.asStateFlow()
 
     /**
      * The app's back stack: the routes pushed over the tabs, interleaved with
@@ -691,6 +763,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Reads whether the release [browseId] is saved, once; a no-op if already known. */
     fun loadReleaseLibrary(browseId: String) {
         if (browseId in _releaseLibrary.value) return
+        if (browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX)) {
+            val playlistId = browseId.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX)
+            _releaseLibrary.value += (
+                browseId to LibraryState(
+                    playlistId = playlistId,
+                    saved = SoundCloudRepository.isPlaylistLiked(playlistId),
+                )
+            )
+            return
+        }
         viewModelScope.launch {
             YtMusicRepository.releaseLibraryState(browseId).getOrNull()?.let { state ->
                 _releaseLibrary.value += (browseId to state)
@@ -700,6 +782,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Saves the release [browseId] to the library or takes it out, as [toggleLibrary] does for a page. */
     fun toggleReleaseLibrary(browseId: String) {
+        if (browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX)) {
+            if (!SoundCloudRepository.isSignedIn()) return
+            val playlistId = browseId.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX)
+            val current = _releaseLibrary.value[browseId]
+                ?: LibraryState(playlistId = playlistId, saved = SoundCloudRepository.isPlaylistLiked(playlistId))
+            val target = !current.saved
+            _releaseLibrary.value += (browseId to current.copy(saved = target))
+            viewModelScope.launch {
+                if (SoundCloudRepository.setPlaylistLike(playlistId, target).isFailure) {
+                    _releaseLibrary.value += (browseId to current)
+                }
+            }
+            return
+        }
         if (!requireSignIn()) return
         viewModelScope.launch {
             val current = _releaseLibrary.value[browseId]
@@ -731,13 +827,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * them ([likeStatuses]) means a tap shows immediately without the library
      * having to be re-fetched, and a later refresh can't undo it.
      */
-    /** Every rating known for this account: the library's, then this session's. */
+    /** Every rating known for this account: the library's, SoundCloud likes, then this session's. */
     val likeStatuses: StateFlow<Map<String, LikeStatus>> =
-        combine(_library, LikeState.overrides) { library, overrides ->
+        combine(_library, SoundCloudRepository.likedTrackIds, LikeState.overrides) { library, scLiked, overrides ->
             val liked = (library as? UiState.Success)?.data?.likedSongs
                 ?.associate { it.videoId to LikeStatus.LIKE }
                 .orEmpty()
-            liked + overrides
+            val scMap = scLiked.associate { id ->
+                SourceRegistry.trackKey(SourceRegistry.SOUNDCLOUD_CONFIG_ID, id) to LikeStatus.LIKE
+            }
+            liked + scMap + overrides
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     fun likeStatusOf(videoId: String): LikeStatus =
@@ -752,6 +851,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * registered, and people tap again.
      */
     fun setLike(videoId: String, status: LikeStatus) {
+        if (SoundCloudService.isSoundCloudTrack(videoId)) {
+            if (!SoundCloudRepository.isSignedIn()) return
+            val previous = likeStatusOf(videoId)
+            if (previous == status) return
+            LikeState.set(videoId, status)
+            com.music.bitchord.connect.LanConnect.announceLike(videoId, status)
+            viewModelScope.launch {
+                SoundCloudRepository.setTrackLike(videoId, status == LikeStatus.LIKE).fold(
+                    onSuccess = {
+                        if (status != LikeStatus.LIKE) {
+                            dropFromSoundCloudLikedLists(videoId)
+                        }
+                        markSoundCloudLibraryStale()
+                    },
+                    onFailure = { err ->
+                        LikeState.set(videoId, previous)
+                        com.music.bitchord.connect.LanConnect.announceLike(videoId, previous)
+                        val msg = err.message?.takeIf { it.isNotBlank() } ?: text(R.string.failed)
+                        android.widget.Toast.makeText(getApplication<Application>(), msg, android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                )
+            }
+            return
+        }
         if (!requireSignIn()) return
         val previous = likeStatusOf(videoId)
         if (previous == status) return
@@ -774,6 +897,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     com.music.bitchord.connect.LanConnect.announceLike(videoId, previous)
                 },
             )
+        }
+    }
+
+    fun isTrackReposted(videoId: String): Boolean = SoundCloudRepository.isTrackReposted(videoId)
+
+    fun toggleRepost(videoId: String, onResult: (Boolean) -> Unit = {}) {
+        if (!SoundCloudService.isSoundCloudTrack(videoId) || !SoundCloudRepository.isSignedIn()) {
+            onResult(false)
+            return
+        }
+        val target = !SoundCloudRepository.isTrackReposted(videoId)
+        viewModelScope.launch {
+            SoundCloudRepository.setTrackRepost(videoId, target).fold(
+                onSuccess = {
+                    markSoundCloudLibraryStale()
+                    onResult(true)
+                },
+                onFailure = { err ->
+                    val msg = err.message?.takeIf { it.isNotBlank() } ?: text(R.string.failed)
+                    android.widget.Toast.makeText(getApplication<Application>(), msg, android.widget.Toast.LENGTH_SHORT).show()
+                    onResult(false)
+                },
+            )
+        }
+    }
+
+    private fun dropFromSoundCloudLikedLists(videoId: String) {
+        val library = (_soundCloudLibrary.value as? UiState.Success)?.data
+        if (library != null && library.likedSongs.any { it.videoId == videoId }) {
+            _soundCloudLibrary.value = UiState.Success(
+                library.copy(likedSongs = library.likedSongs.filterNot { it.videoId == videoId }),
+            )
+        }
+        val likesBrowseId = SOUNDCLOUD_PLAYLIST_PREFIX + "likes"
+        _detailStack.value = _detailStack.value.map { page ->
+            val songs = (page.songs as? UiState.Success)?.data
+            if (page.browseId != likesBrowseId || songs == null) page
+            else page.copy(songs = UiState.Success(songs.filterNot { it.videoId == videoId }))
         }
     }
 
@@ -867,6 +1028,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * control on it to have been tapped, so this is a no-op rather than a guess.
      */
     fun toggleLibrary(browseId: String) {
+        if (browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX)) {
+            if (!SoundCloudRepository.isSignedIn()) return
+            val current = _detailStack.value.firstOrNull { it.browseId == browseId }?.library ?: return
+            val target = !current.saved
+            setSavedOnPage(browseId, target)
+            viewModelScope.launch {
+                if (SoundCloudRepository.setPlaylistLike(current.playlistId, target).isSuccess) {
+                    markSoundCloudLibraryStale()
+                } else {
+                    setSavedOnPage(browseId, current.saved)
+                }
+            }
+            return
+        }
         if (!requireSignIn()) return
         val current = _detailStack.value.firstOrNull { it.browseId == browseId }?.library ?: return
         val target = !current.saved
@@ -889,6 +1064,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * never offered a subscribe button — a signed-out response among them.
      */
     fun toggleSubscription(browseId: String) {
+        if (browseId.startsWith(SOUNDCLOUD_ARTIST_PREFIX)) {
+            if (!SoundCloudRepository.isSignedIn()) return
+            val current = _detailStack.value
+                .firstOrNull { it.browseId == browseId }?.subscription ?: return
+            val target = !current.subscribed
+            setSubscribedOnPage(browseId, target)
+            adjustSoundCloudArtistFollowers(browseId, delta = if (target) 1 else -1)
+            viewModelScope.launch {
+                if (SoundCloudRepository.setFollowUser(current.channelId, target).isSuccess) {
+                    markSoundCloudLibraryStale()
+                } else {
+                    setSubscribedOnPage(browseId, current.subscribed)
+                    adjustSoundCloudArtistFollowers(browseId, delta = if (target) -1 else 1)
+                }
+            }
+            return
+        }
         if (!requireSignIn()) return
         val current = _detailStack.value
             .firstOrNull { it.browseId == browseId }?.subscription ?: return
@@ -901,6 +1093,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 setSubscribedOnPage(browseId, current.subscribed)
             }
+        }
+    }
+
+    private val scArtistStats = mutableMapOf<String, Triple<Int?, Int?, Int?>>()
+
+    private fun formatSoundCloudArtistStats(followers: Int?, followings: Int?, tracks: Int?): String? =
+        listOfNotNull(
+            followers?.let { "$it followers" },
+            followings?.let { "$it following" },
+            tracks?.takeIf { it > 0 }?.let { "$it tracks" },
+        ).joinToString(" · ").takeIf { it.isNotEmpty() }
+
+    private fun adjustSoundCloudArtistFollowers(browseId: String, delta: Int) {
+        val prev = scArtistStats[browseId] ?: return
+        val currentFollowers = prev.first ?: return
+        val updatedFollowers = (currentFollowers + delta).coerceAtLeast(0)
+        scArtistStats[browseId] = prev.copy(first = updatedFollowers)
+        val stats = formatSoundCloudArtistStats(updatedFollowers, prev.second, prev.third) ?: return
+        _detailStack.value = _detailStack.value.map { page ->
+            if (page.browseId == browseId) page.copy(subtitle = stats, subscriberCountText = stats) else page
         }
     }
 
@@ -1066,14 +1278,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         song: Song,
         onResult: (added: Int, alreadyThere: Int, failed: Int) -> Unit = { _, _, _ -> },
     ) {
-        if (!requireSignIn() || playlists.isEmpty()) return
+        if (playlists.isEmpty()) return
+        val (scPlaylists, ytPlaylists) = playlists.partition { it.browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX) }
+        if (scPlaylists.isNotEmpty() && !SoundCloudRepository.isSignedIn()) {
+            onResult(0, 0, playlists.size)
+            return
+        }
+        if (ytPlaylists.isNotEmpty() && !requireSignIn()) {
+            onResult(0, 0, playlists.size)
+            return
+        }
         viewModelScope.launch {
-            val outcomes = playlists.map { addOne(it, song) }
-            onResult(
-                outcomes.count { it == AddOutcome.ADDED },
-                outcomes.count { it == AddOutcome.ALREADY_THERE },
-                outcomes.count { it == AddOutcome.FAILED },
-            )
+            var added = 0
+            var alreadyThere = 0
+            var failed = 0
+            scPlaylists.forEach { pl ->
+                val rawId = pl.playlistId.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX)
+                val openSongs = (_detailStack.value.firstOrNull { it.browseId == pl.browseId }
+                    ?.songs as? UiState.Success)?.data
+                if (openSongs?.any { it.videoId == song.videoId } == true) {
+                    alreadyThere++
+                } else {
+                    SoundCloudRepository.addSongsToPlaylist(rawId, listOf(song)).fold(
+                        onSuccess = { (a, ex) ->
+                            added += a
+                            alreadyThere += ex
+                            if (a > 0) appendToOpenPlaylist(pl.browseId, song, song.videoId)
+                            markSoundCloudLibraryStale()
+                        },
+                        onFailure = { err ->
+                            failed++
+                            val msg = err.message?.takeIf { it.isNotBlank() }
+                            if (msg != null) {
+                                android.widget.Toast.makeText(getApplication<Application>(), msg, android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                    )
+                }
+            }
+            val outcomes = ytPlaylists.map { addOne(it, song) }
+            added += outcomes.count { it == AddOutcome.ADDED }
+            alreadyThere += outcomes.count { it == AddOutcome.ALREADY_THERE }
+            failed += outcomes.count { it == AddOutcome.FAILED }
+            onResult(added, alreadyThere, failed)
         }
     }
 
@@ -1084,14 +1331,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         onResult: (added: Int, alreadyThere: Int, failed: Int) -> Unit = { _, _, _ -> },
     ) {
         if (songs.isEmpty()) return onResult(0, 0, 0)
-        // Answered either way: the queue's picker waits on this to close.
-        if (!requireSignIn() || playlists.isEmpty()) return onResult(0, 0, songs.size)
+        val (scPlaylists, ytPlaylists) = playlists.partition { it.browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX) }
+        if (playlists.isEmpty() ||
+            (scPlaylists.isNotEmpty() && !SoundCloudRepository.isSignedIn()) ||
+            (ytPlaylists.isNotEmpty() && !requireSignIn())
+        ) {
+            return onResult(0, 0, songs.size)
+        }
         viewModelScope.launch {
             var addedCount = 0
             var alreadyThereCount = 0
             var failedCount = 0
             val uniqueSongs = songs.distinctBy { it.videoId }
-            playlists.forEach { playlist ->
+            scPlaylists.forEach { playlist ->
+                val rawId = playlist.playlistId.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX)
+                SoundCloudRepository.addSongsToPlaylist(rawId, uniqueSongs).fold(
+                    onSuccess = { (a, ex) ->
+                        addedCount += a
+                        alreadyThereCount += ex
+                        uniqueSongs.forEach { appendToOpenPlaylist(playlist.browseId, it, it.videoId) }
+                        markSoundCloudLibraryStale()
+                    },
+                    onFailure = { err ->
+                        failedCount += uniqueSongs.size
+                        val msg = err.message?.takeIf { it.isNotBlank() }
+                        if (msg != null) {
+                            android.widget.Toast.makeText(getApplication<Application>(), msg, android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
+            }
+            ytPlaylists.forEach { playlist ->
                 val openSongs = (_detailStack.value.firstOrNull { it.browseId == playlist.browseId }
                     ?.songs as? UiState.Success)?.data
                 val known = openSongs ?: YtMusicRepository.allSongs(playlist.browseId).getOrNull()
@@ -1134,6 +1404,107 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             },
             onFailure = { AddOutcome.FAILED },
         )
+    }
+
+    fun loadSoundCloudOwnedPlaylists() {
+        if (!SoundCloudRepository.isSignedIn()) return
+        viewModelScope.launch {
+            runCatching { SoundCloudRepository.refreshOwnedPlaylists() }
+        }
+    }
+
+    fun createSoundCloudPlaylist(
+        title: String,
+        privacy: PlaylistPrivacy,
+        song: Song? = null,
+        onResult: (Boolean) -> Unit = {},
+    ) {
+        if (!SoundCloudRepository.isSignedIn()) {
+            onResult(false)
+            return
+        }
+        val name = title.trim().ifBlank { text(R.string.new_playlist) }
+        viewModelScope.launch {
+            val isPublic = privacy != PlaylistPrivacy.PRIVATE
+            val songs = listOfNotNull(song)
+            SoundCloudRepository.createPlaylist(name, isPublic, songs).fold(
+                onSuccess = { created ->
+                    setPlaylistOwned(created.browseId, true)
+                    editSoundCloudPlaylistShelf { items ->
+                        listOf(
+                            ShelfItem(
+                                title = created.title,
+                                subtitle = created.subtitle,
+                                thumbnailUrl = created.thumbnailUrl,
+                                videoId = null,
+                                browseId = created.browseId,
+                            ),
+                        ) + items.filterNot { it.browseId == created.browseId }
+                    }
+                    markSoundCloudLibraryStale()
+                    onResult(true)
+                },
+                onFailure = { err ->
+                    val msg = err.message?.takeIf { it.isNotBlank() } ?: text(R.string.failed)
+                    android.widget.Toast.makeText(getApplication<Application>(), msg, android.widget.Toast.LENGTH_SHORT).show()
+                    onResult(false)
+                },
+            )
+        }
+    }
+
+    fun createSoundCloudPlaylistBatch(
+        title: String,
+        privacy: PlaylistPrivacy,
+        songs: List<Song>,
+        onResult: (added: Int, alreadyThere: Int, failed: Int) -> Unit,
+    ) {
+        if (!SoundCloudRepository.isSignedIn()) {
+            onResult(0, 0, songs.size)
+            return
+        }
+        val name = title.trim().ifBlank { text(R.string.new_playlist) }
+        val uniqueSongs = songs.distinctBy { it.videoId }
+        viewModelScope.launch {
+            val isPublic = privacy != PlaylistPrivacy.PRIVATE
+            SoundCloudRepository.createPlaylist(name, isPublic, uniqueSongs).fold(
+                onSuccess = { created ->
+                    setPlaylistOwned(created.browseId, true)
+                    editSoundCloudPlaylistShelf { items ->
+                        listOf(
+                            ShelfItem(
+                                title = created.title,
+                                subtitle = created.subtitle,
+                                thumbnailUrl = created.thumbnailUrl,
+                                videoId = null,
+                                browseId = created.browseId,
+                            ),
+                        ) + items.filterNot { it.browseId == created.browseId }
+                    }
+                    markSoundCloudLibraryStale()
+                    onResult(uniqueSongs.size, songs.size - uniqueSongs.size, 0)
+                },
+                onFailure = { err ->
+                    val msg = err.message?.takeIf { it.isNotBlank() } ?: text(R.string.failed)
+                    android.widget.Toast.makeText(getApplication<Application>(), msg, android.widget.Toast.LENGTH_SHORT).show()
+                    onResult(0, 0, songs.size)
+                },
+            )
+        }
+    }
+
+    private fun editSoundCloudPlaylistShelf(edit: (List<ShelfItem>) -> List<ShelfItem>) {
+        val page = (_soundCloudLibrary.value as? UiState.Success)?.data ?: return
+        val existing = page.shelves.firstOrNull { it.title == YtMusicRepository.PLAYLISTS_SHELF }
+        val items = edit(existing?.items.orEmpty())
+        if (items == existing?.items) return
+        val shelves = when {
+            existing == null && items.isEmpty() -> return
+            existing == null -> listOf(HomeShelf(YtMusicRepository.PLAYLISTS_SHELF, items)) + page.shelves
+            items.isEmpty() -> page.shelves.filterNot { it === existing }
+            else -> page.shelves.map { if (it === existing) existing.copy(items = items) else it }
+        }
+        _soundCloudLibrary.value = UiState.Success(page.copy(shelves = shelves))
     }
 
     /**
@@ -1314,6 +1685,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * row out from under the reader rather than waiting for a re-fetch.
      */
     fun removeFromPlaylist(browseId: String, song: Song) {
+        if (browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX)) {
+            if (!SoundCloudRepository.isSignedIn()) return
+            val playlistId = browseId.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX)
+            viewModelScope.launch {
+                SoundCloudRepository.removeTrackFromPlaylist(playlistId, song.videoId).onSuccess {
+                    _detailStack.value = _detailStack.value.map { page ->
+                        val songs = (page.songs as? UiState.Success)?.data
+                        if (page.browseId != browseId || songs == null) page
+                        else page.copy(songs = UiState.Success(songs.filterNot { it.videoId == song.videoId }))
+                    }
+                    markSoundCloudLibraryStale()
+                }
+            }
+            return
+        }
         val setVideoId = song.setVideoId ?: return
         if (!requireSignIn()) return
         val playlistId = browseId.removePrefix("VL")
@@ -1369,6 +1755,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 else page.copy(suggestedSongs = page.suggestedSongs.filterNot { it.videoId == song.videoId })
             }
             appendToOpenPlaylist(browseId, song, null)
+            return
+        }
+        if (browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX)) {
+            if (!SoundCloudRepository.isSignedIn()) return
+            val playlistId = browseId.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX)
+            viewModelScope.launch {
+                SoundCloudRepository.addSongsToPlaylist(playlistId, listOf(song)).onSuccess {
+                    _detailStack.value = _detailStack.value.map { page ->
+                        if (page.browseId != browseId) page
+                        else page.copy(
+                            suggestedSongs = page.suggestedSongs.filterNot { it.videoId == song.videoId },
+                        )
+                    }
+                    appendToOpenPlaylist(browseId, song, song.videoId)
+                    markSoundCloudLibraryStale()
+                }
+            }
             return
         }
         if (!requireSignIn()) return
@@ -1436,7 +1839,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * own page or its card, so there is always something on screen still
      * showing the old name.
      */
-    fun renamePlaylist(playlist: UserPlaylist, title: String) {
+    fun renamePlaylist(playlist: UserPlaylist, title: String, isPublic: Boolean? = null) {
+        if (playlist.browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX)) {
+            if (!SoundCloudRepository.isSignedIn()) return
+            val name = title.trim()
+            val visibilityChanged = isPublic != null && isPublic != (playlist.isPublic ?: true)
+            if (name.isBlank() || (name == playlist.title && !visibilityChanged)) return
+            viewModelScope.launch {
+                SoundCloudRepository.renamePlaylist(playlist.playlistId, name, isPublic).onSuccess {
+                    val effectivePublic = isPublic ?: playlist.isPublic
+                    editSoundCloudPlaylistShelf { items ->
+                        items.map {
+                            if (it.browseId == playlist.browseId) {
+                                val nextSub = if (effectivePublic == false && !it.subtitle.contains("Private")) {
+                                    listOfNotNull(it.subtitle.takeIf { s -> s.isNotBlank() }, "Private").joinToString(" · ")
+                                } else if (effectivePublic == true) {
+                                    it.subtitle.split(" · ").filterNot { part -> part == "Private" }.joinToString(" · ")
+                                } else it.subtitle
+                                it.copy(title = name, subtitle = nextSub)
+                            } else it
+                        }
+                    }
+                    _detailStack.value = _detailStack.value.map { page ->
+                        if (page.browseId == playlist.browseId) {
+                            val nextSub = if (effectivePublic == false && !page.subtitle.contains("Private")) {
+                                listOfNotNull(page.subtitle.takeIf { s -> s.isNotBlank() }, "Private").joinToString(" · ")
+                            } else if (effectivePublic == true) {
+                                page.subtitle.split(" · ").filterNot { part -> part == "Private" }.joinToString(" · ")
+                            } else page.subtitle
+                            page.copy(title = name, subtitle = nextSub)
+                        } else page
+                    }
+                }
+            }
+            return
+        }
         if (!requireSignIn()) return
         val name = title.trim()
         if (name.isBlank() || name == playlist.title) return
@@ -1456,6 +1893,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * see [YtMusicRepository.playlistEntries] for why not the open page's list.
      */
     fun loadPlaylistEntries(playlist: UserPlaylist, onResult: (Result<List<Song>>) -> Unit) {
+        if (playlist.browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX)) {
+            if (!SoundCloudRepository.isSignedIn()) return onResult(Result.failure(IllegalStateException("signed out")))
+            viewModelScope.launch {
+                val res = runCatching {
+                    SoundCloudService.playlist(playlist.playlistId).tracks.map { it.toSong() }
+                }
+                onResult(res)
+            }
+            return
+        }
         if (!requireSignIn()) return onResult(Result.failure(IllegalStateException("signed out")))
         viewModelScope.launch {
             onResult(YtMusicRepository.playlistEntries(playlist.browseId))
@@ -1474,6 +1921,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         reordered: List<Song>,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (playlist.browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX)) {
+            if (!SoundCloudRepository.isSignedIn()) return onResult(false)
+            viewModelScope.launch {
+                val orderedIds = reordered.mapNotNull { SoundCloudService.extractTrackId(it.videoId) }
+                SoundCloudRepository.reorderPlaylist(playlist.playlistId, orderedIds).fold(
+                    onSuccess = {
+                        _detailStack.value = _detailStack.value.map { page ->
+                            if (page.browseId != playlist.browseId || page.songs !is UiState.Success) page
+                            else page.copy(songs = UiState.Success(reordered.withArtwork(page.thumbnailUrl)))
+                        }
+                        onResult(true)
+                    },
+                    onFailure = { onResult(false) },
+                )
+            }
+            return
+        }
         if (!requireSignIn()) return onResult(false)
         viewModelScope.launch {
             YtMusicRepository.reorderPlaylist(
@@ -1498,6 +1962,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deletePlaylist(playlist: UserPlaylist) {
+        if (playlist.browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX)) {
+            if (!SoundCloudRepository.isSignedIn()) return
+            viewModelScope.launch {
+                SoundCloudRepository.deletePlaylist(playlist.playlistId).onSuccess {
+                    editSoundCloudPlaylistShelf { items ->
+                        items.filterNot { it.browseId == playlist.browseId }
+                    }
+                    _detailStack.value = _detailStack.value.filterNot { it.browseId == playlist.browseId }
+                    navigator.onDetailStackShrunk(_detailStack.value.size)
+                }
+            }
+            return
+        }
         if (!requireSignIn()) return
         viewModelScope.launch {
             YtMusicRepository.deletePlaylist(playlist.playlistId).fold(
@@ -1541,7 +2018,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * changes its mind about what a playlist is depending on where it is held.
      */
     fun editablePlaylist(browseId: String?): UserPlaylist? {
-        if (browseId == null || _playlistOwned.value[browseId] != true) return null
+        if (browseId == null) return null
+        if (browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX)) {
+            if (!SoundCloudRepository.isOwnedPlaylist(browseId)) return null
+            return SoundCloudRepository.ownedPlaylists.value.firstOrNull { it.browseId == browseId }
+        }
+        if (_playlistOwned.value[browseId] != true) return null
         return _playlists.value.firstOrNull { it.browseId == browseId }
     }
 
@@ -1573,7 +2055,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * would be a request spent to rule out what was never on offer.
      */
     fun resolvePlaylistOwnership(browseId: String?) {
-        if (!_signedIn.value || browseId == null) return
+        if (browseId == null) return
+        if (browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX)) {
+            if (SoundCloudRepository.isOwnedPlaylist(browseId)) {
+                setPlaylistOwned(browseId, true)
+            }
+            return
+        }
+        if (!_signedIn.value) return
         if (browseId in _playlistOwned.value || browseId in ownershipInFlight) return
         if (_playlists.value.none { it.browseId == browseId }) return
         ownershipInFlight += browseId
@@ -1632,11 +2121,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             loadAccount()
             loadPlaylists()
         }
+        viewModelScope.launch {
+            AppSettings.soundCloudOAuthToken.collectLatest { token ->
+                if (token.isNotBlank()) {
+                    SoundCloudRepository.syncSessionState()
+                    if (AppSettings.catalogSource.value == CatalogSource.SOUNDCLOUD) {
+                        loadSoundCloudHome(keepShown = true)
+                        loadSoundCloudMixes(keepShown = true)
+                    }
+                    loadSoundCloudLibrary(keepShown = soundCloudLibraryRequested)
+                } else {
+                    SoundCloudRepository.clearSessionState()
+                    if (AppSettings.catalogSource.value == CatalogSource.SOUNDCLOUD) {
+                        loadSoundCloudHome(keepShown = true)
+                        loadSoundCloudMixes(keepShown = true)
+                    }
+                    _soundCloudLibrary.value = UiState.Loading
+                    soundCloudLibraryRequested = false
+                }
+            }
+        }
+        if (AppSettings.catalogSource.value == CatalogSource.SOUNDCLOUD) {
+            loadSoundCloudHome()
+        }
         // Resume or roll back an account switch that died mid-flight.
         recoverPendingAccountTransition()
         viewModelScope.launch {
             // drop(1): the current value is just the count so far, not a play.
             PlaybackTracker.registeredPlays.drop(1).collect { homeStale = true }
+        }
+        viewModelScope.launch {
+            PlaybackTracker.registeredSoundCloudPlays.drop(1).collect { soundCloudHomeStale = true }
         }
         viewModelScope.launch {
             BoundedContextRequests.snapshot.collect { snapshot ->
@@ -1692,9 +2207,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * It's re-fetched when the tab is next opened instead.
      */
     private var homeStale = false
+    private var soundCloudHomeStale = false
 
     /** Call when the home tab becomes visible. */
     fun onHomeShown() {
+        if (soundCloudHomeStale &&
+            AppSettings.catalogSource.value == CatalogSource.SOUNDCLOUD &&
+            _selectedSoundCloudHomeChip.value == null &&
+            _soundCloudHome.value is UiState.Success
+        ) {
+            soundCloudHomeStale = false
+            loadSoundCloudHome(keepShown = true)
+        }
         if (!homeStale) return
         homeStale = false
         // A first load already in flight will pick the new play up by itself.
@@ -1874,17 +2398,301 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun openMoodGenre(item: MoodGenre) {
-        _selectedMoodGenre.value = item
-        _moodGenreShelves.value = UiState.Loading
+    fun setCatalogSource(source: CatalogSource) {
+        if (AppSettings.catalogSource.value == source) return
+        AppSettings.setCatalogSource(source)
+        if (source == CatalogSource.SOUNDCLOUD) {
+            onSoundCloudHomeShown()
+        }
+    }
+
+    fun onSoundCloudHomeShown() {
+        if (!soundCloudHomeRequested) loadSoundCloudHome()
+    }
+
+    fun loadSoundCloudHome(keepShown: Boolean = false) {
+        soundCloudHomeRequested = true
+        if (!keepShown) {
+            _soundCloudHome.value = UiState.Loading
+        }
+        soundCloudHomeContinuation = null
+        _selectedSoundCloudHomeChip.value = null
         viewModelScope.launch {
-            _moodGenreShelves.value = YtMusicRepository.moodGenreShelves(item.browseId, item.params).fold(
-                onSuccess = { shelves ->
-                    if (shelves.isEmpty()) UiState.Error(text(R.string.nothing_to_explore))
-                    else UiState.Success(shelves)
+            val res = SoundCloudRepository.homeFeed()
+            res.onSuccess { feed ->
+                soundCloudHomeContinuation = feed.continuation
+                _soundCloudHome.value = if (feed.shelves.isEmpty()) {
+                    UiState.Error(text(R.string.soundcloud_empty_tracks))
+                } else {
+                    UiState.Success(feed.shelves)
+                }
+            }.onFailure { err ->
+                if (!keepShown || _soundCloudHome.value !is UiState.Success) {
+                    _soundCloudHome.value = UiState.Error(err.friendly())
+                }
+            }
+        }
+    }
+
+    fun loadMoreSoundCloudHome() {
+        val token = soundCloudHomeContinuation ?: return
+        if (_soundCloudHomeLoadingMore.value) return
+        val existing = (_soundCloudHome.value as? UiState.Success)?.data ?: return
+        _soundCloudHomeLoadingMore.value = true
+        viewModelScope.launch {
+            SoundCloudRepository.loadMoreHome(token).onSuccess { feed ->
+                soundCloudHomeContinuation = feed.continuation
+                val added = feed.shelves.withoutRepeatsOf(existing)
+                if (added.isNotEmpty()) {
+                    _soundCloudHome.value = UiState.Success(existing + added)
+                }
+            }
+            _soundCloudHomeLoadingMore.value = false
+        }
+    }
+
+    fun selectSoundCloudHomeChip(chip: HomeChip?) {
+        if (chip == null) {
+            soundCloudHomeChipJob?.cancel()
+            _selectedSoundCloudHomeChip.value = null
+            _soundCloudHomeChipFeed.value = UiState.Loading
+            soundCloudHomeChipContinuation = null
+            _soundCloudHomeChipLoadingMore.value = false
+            return
+        }
+        _selectedSoundCloudHomeChip.value = chip
+        soundCloudHomeChipJob?.cancel()
+        soundCloudHomeChipContinuation = null
+        _soundCloudHomeChipLoadingMore.value = false
+        _soundCloudHomeChipFeed.value = UiState.Loading
+        soundCloudHomeChipJob = viewModelScope.launch {
+            val result = SoundCloudRepository.homeFeed(chip.params)
+            if (_selectedSoundCloudHomeChip.value != chip) return@launch
+            _soundCloudHomeChipFeed.value = result.fold(
+                onSuccess = { feed ->
+                    soundCloudHomeChipContinuation = feed.continuation
+                    if (feed.shelves.isEmpty()) UiState.Error(text(R.string.soundcloud_empty_tracks))
+                    else UiState.Success(feed.shelves)
                 },
                 onFailure = { UiState.Error(it.friendly()) },
             )
+        }
+    }
+
+    fun loadMoreSoundCloudHomeChip() {
+        val chip = _selectedSoundCloudHomeChip.value ?: return
+        val token = soundCloudHomeChipContinuation ?: return
+        if (_soundCloudHomeChipLoadingMore.value) return
+        val existing = (_soundCloudHomeChipFeed.value as? UiState.Success)?.data ?: return
+        _soundCloudHomeChipLoadingMore.value = true
+        viewModelScope.launch {
+            try {
+                SoundCloudRepository.loadMoreHomeChip(token).onSuccess { feed ->
+                    if (_selectedSoundCloudHomeChip.value != chip) return@onSuccess
+                    val added = feed.shelves.withoutRepeatsOf(existing)
+                    soundCloudHomeChipContinuation = feed.continuation.takeIf { added.isNotEmpty() }
+                    if (added.isNotEmpty()) {
+                        _soundCloudHomeChipFeed.value = UiState.Success(existing + added)
+                    }
+                }
+            } finally {
+                if (_selectedSoundCloudHomeChip.value == chip) _soundCloudHomeChipLoadingMore.value = false
+            }
+        }
+    }
+
+    fun onSoundCloudExploreShown() {
+        if (!soundCloudExploreRequested) loadSoundCloudExplore()
+    }
+
+    fun loadSoundCloudExplore(keepShown: Boolean = false) {
+        soundCloudExploreRequested = true
+        if (!keepShown) _soundCloudExplore.value = UiState.Loading
+        viewModelScope.launch {
+            val sections = SoundCloudRepository.exploreSections()
+            val state = if (sections.isEmpty()) {
+                UiState.Error(text(R.string.nothing_to_explore))
+            } else {
+                UiState.Success(sections)
+            }
+            _soundCloudExplore.value = state
+            if (sections.isNotEmpty()) {
+                val limiter = Semaphore(4)
+                coroutineScope {
+                    sections.flatMap(MoodGenreSection::items).forEach { item ->
+                        launch {
+                            val art = limiter.withPermit {
+                                SoundCloudRepository.genreArtwork(item)
+                            } ?: return@launch
+                            val current = (_soundCloudExplore.value as? UiState.Success)?.data ?: return@launch
+                            _soundCloudExplore.value = UiState.Success(
+                                current.map { sec ->
+                                    sec.copy(
+                                        items = sec.items.map { cur ->
+                                            if (cur.browseId == item.browseId) cur.copy(thumbnailUrl = art) else cur
+                                        },
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun onSoundCloudMixesShown() {
+        if (!soundCloudMixesRequested) loadSoundCloudMixes()
+    }
+
+    fun loadSoundCloudMixes(keepShown: Boolean = false) {
+        soundCloudMixesRequested = true
+        if (!keepShown) _soundCloudMixes.value = UiState.Loading
+        viewModelScope.launch {
+            _soundCloudMixes.value = SoundCloudRepository.mixesAndStations().fold(
+                onSuccess = { UiState.Success(it) },
+                onFailure = { UiState.Error(it.friendly()) },
+            )
+        }
+    }
+
+    fun onSoundCloudLibraryShown() {
+        if (!SoundCloudRepository.isSignedIn()) return
+        if (!soundCloudLibraryRequested) {
+            loadSoundCloudLibrary()
+        } else if (soundCloudLibraryStale) {
+            loadSoundCloudLibrary(keepShown = true)
+        }
+    }
+
+    fun loadSoundCloudLibrary(keepShown: Boolean = false) {
+        if (!SoundCloudRepository.isSignedIn()) return
+        soundCloudLibraryRequested = true
+        soundCloudLibraryStale = false
+        if (!keepShown) _soundCloudLibrary.value = UiState.Loading
+        viewModelScope.launch {
+            _soundCloudLibrary.value = SoundCloudRepository.libraryPage().fold(
+                onSuccess = { page ->
+                    if (page.isEmpty) UiState.Error(text(R.string.library_empty))
+                    else UiState.Success(page)
+                },
+                onFailure = { UiState.Error(it.friendly()) },
+            )
+        }
+    }
+
+    fun ensureSoundCloudSession(force: Boolean = false) {
+        if (!SoundCloudRepository.isSignedIn()) return
+        if (!force && SoundCloudRepository.me.value != null && !SoundCloudRepository.sessionExpired.value) return
+        viewModelScope.launch {
+            val hadMe = SoundCloudRepository.me.value != null
+            SoundCloudRepository.syncSessionState(force = force)
+            if (force || (!hadMe && SoundCloudRepository.me.value != null)) {
+                if (AppSettings.catalogSource.value == CatalogSource.SOUNDCLOUD) {
+                    loadSoundCloudHome(keepShown = true)
+                    loadSoundCloudMixes(keepShown = true)
+                }
+                loadSoundCloudLibrary(keepShown = soundCloudLibraryRequested)
+            }
+        }
+    }
+
+    fun onSoundCloudTokenConfirmed(token: String) {
+        val trimmed = token.trim()
+        if (trimmed.isEmpty()) return
+        val previous = AppSettings.soundCloudOAuthToken.value.trim()
+        AppSettings.setSoundCloudOAuthToken(trimmed)
+        if (previous == trimmed && SoundCloudRepository.me.value == null) {
+            ensureSoundCloudSession(force = true)
+        }
+    }
+
+    fun refreshSoundCloud(feed: Feed) {
+        if (feed in _soundCloudRefreshing.value) return
+        _soundCloudRefreshing.value = _soundCloudRefreshing.value + feed
+        viewModelScope.launch {
+            when (feed) {
+                Feed.HOME -> {
+                    val hadMe = SoundCloudRepository.me.value != null
+                    if (SoundCloudRepository.isSignedIn() && !hadMe) {
+                        SoundCloudRepository.syncSessionState(force = true)
+                        if (SoundCloudRepository.me.value != null) {
+                            loadSoundCloudMixes(keepShown = true)
+                            loadSoundCloudLibrary(keepShown = soundCloudLibraryRequested)
+                        }
+                    }
+                    val chip = _selectedSoundCloudHomeChip.value
+                    if (chip != null) {
+                        selectSoundCloudHomeChip(chip)
+                    } else {
+                        val res = SoundCloudRepository.homeFeed()
+                        res.onSuccess { f ->
+                            soundCloudHomeContinuation = f.continuation
+                            if (f.shelves.isNotEmpty()) _soundCloudHome.value = UiState.Success(f.shelves)
+                        }
+                    }
+                }
+                Feed.EXPLORE -> loadSoundCloudExplore(keepShown = true)
+                Feed.MIXES -> loadSoundCloudMixes(keepShown = true)
+                Feed.LIBRARY -> {
+                    SoundCloudRepository.syncSessionState()
+                    loadSoundCloudLibrary(keepShown = true)
+                }
+            }
+            _soundCloudRefreshing.value = _soundCloudRefreshing.value - feed
+        }
+    }
+
+    fun openMoodGenre(item: MoodGenre) {
+        _selectedMoodGenre.value = item
+        _moodGenreShelves.value = UiState.Loading
+        moodGenreContinuation = null
+        _moodGenreLoadingMore.value = false
+        viewModelScope.launch {
+            if (item.browseId.startsWith(SOUNDCLOUD_GENRE_PREFIX)) {
+                val result = SoundCloudRepository.genreShelvesPage(item)
+                if (_selectedMoodGenre.value != item) return@launch
+                _moodGenreShelves.value = result.fold(
+                    onSuccess = { (shelves, cont) ->
+                        moodGenreContinuation = cont
+                        if (shelves.isEmpty()) UiState.Error(text(R.string.nothing_to_explore))
+                        else UiState.Success(shelves)
+                    },
+                    onFailure = { UiState.Error(it.friendly()) },
+                )
+            } else {
+                val result = YtMusicRepository.moodGenreShelves(item.browseId, item.params)
+                if (_selectedMoodGenre.value != item) return@launch
+                _moodGenreShelves.value = result.fold(
+                    onSuccess = { shelves ->
+                        if (shelves.isEmpty()) UiState.Error(text(R.string.nothing_to_explore))
+                        else UiState.Success(shelves)
+                    },
+                    onFailure = { UiState.Error(it.friendly()) },
+                )
+            }
+        }
+    }
+
+    fun loadMoreMoodGenre() {
+        val currentItem = _selectedMoodGenre.value ?: return
+        val token = moodGenreContinuation ?: return
+        if (_moodGenreLoadingMore.value) return
+        val existing = (_moodGenreShelves.value as? UiState.Success)?.data ?: return
+        _moodGenreLoadingMore.value = true
+        viewModelScope.launch {
+            try {
+                SoundCloudRepository.loadMoreGenreShelves(token).onSuccess { (shelves, next) ->
+                    if (_selectedMoodGenre.value != currentItem) return@onSuccess
+                    val added = shelves.withoutRepeatsOf(existing)
+                    moodGenreContinuation = next.takeIf { added.isNotEmpty() }
+                    if (added.isNotEmpty()) {
+                        _moodGenreShelves.value = UiState.Success(existing + added)
+                    }
+                }
+            } finally {
+                if (_selectedMoodGenre.value == currentItem) _moodGenreLoadingMore.value = false
+            }
         }
     }
 
@@ -2410,11 +3218,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         searchSubmitted = true
         _suggestions.value = emptyList()
         _typeaheadResults.value = emptyList()
-        // Signed in, like any search the user commits to: an anonymous search
-        // ranks by what is popular, not by what this account listens to. A
-        // term picked here is a whole query, the same one YouTube Music's own
-        // app files in history when its suggestion is tapped.
-        runSearch()
+        when (_searchSource.value) {
+            SearchSource.SOUNDCLOUD -> runSoundCloudSearch(term)
+            SearchSource.ADDONS -> runAddonSearch(term)
+            SearchSource.LIBRARY -> Unit
+            SearchSource.YOUTUBE -> runSearch()
+        }
     }
 
     fun removeSearch(id: String) = SearchHistory.remove(id)
@@ -2430,6 +3239,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _results.value = null
             addonSearchJob?.cancel()
             _addonResults.value = null
+            soundCloudSearchJob?.cancel()
+            _soundCloudResults.value = null
+            soundCloudSearchHasMore = false
+            soundCloudSearchOffset = 0
             // The list is about to switch from search results to recent
             // searches (or the empty state) — without this it can keep
             // whatever scroll offset the results list was left at, landing
@@ -2441,7 +3254,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         searchSubmitted = false
         // The Library source answers from the device on every keystroke (see
         // [libraryResults]); YouTube's completions have nothing to add to it.
-        if (_searchSource.value != SearchSource.YOUTUBE) return
+        if (_searchSource.value != SearchSource.YOUTUBE && _searchSource.value != SearchSource.SOUNDCLOUD) return
         // While typing, surface text completions — the pipeline already feeds
         // them through [suggestRequests] and publishes results via typeahead.
         suggestRequests.tryEmit(newValue)
@@ -2461,7 +3274,137 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             runAddonSearch(q)
             return
         }
+        if (_searchSource.value == SearchSource.SOUNDCLOUD) {
+            runSoundCloudSearch(q)
+            return
+        }
+        if (AppSettings.soundCloudEnabled.value && SoundCloudService.isSoundCloudUrl(q)) {
+            _searchSource.value = SearchSource.SOUNDCLOUD
+            runSoundCloudSearch(q)
+            return
+        }
         runSearch(refresh = true)
+    }
+
+    fun onSoundCloudFilterChange(value: SearchFilter) {
+        if (_soundCloudFilter.value == value) return
+        _soundCloudFilter.value = value
+        val q = _query.value.trim()
+        if (q.isNotEmpty()) {
+            searchSubmitted = true
+            _suggestions.value = emptyList()
+            runSoundCloudSearch(q)
+        }
+    }
+
+    private fun runSoundCloudSearch(q: String) {
+        soundCloudSearchJob?.cancel()
+        _searchScrollReset.value += 1
+        _soundCloudResults.value = UiState.Loading
+        _soundCloudSearchLoadingMore.value = false
+        soundCloudSearchOffset = 0
+        soundCloudSearchHasMore = false
+        soundCloudSearchQuery = q
+        val activeFilter = _soundCloudFilter.value
+        soundCloudSearchJob = viewModelScope.launch {
+            runCatching {
+                SoundCloudService.searchPaged(q, filter = activeFilter, offset = 0, limit = 25)
+            }.onSuccess { res ->
+                val rows = buildSoundCloudSearchRows(res, activeFilter, isFirstPage = true)
+                soundCloudSearchOffset = res.nextOffset
+                soundCloudSearchHasMore = res.hasMore
+                _soundCloudResults.value = UiState.Success(rows)
+            }.onFailure {
+                _soundCloudResults.value = UiState.Error(it.friendly())
+            }
+        }
+    }
+
+    fun loadMoreSoundCloudSearchResults() {
+        if (!soundCloudSearchHasMore || _soundCloudSearchLoadingMore.value) return
+        val q = soundCloudSearchQuery
+        if (q.isBlank()) return
+        val activeFilter = _soundCloudFilter.value
+        val offset = soundCloudSearchOffset
+        _soundCloudSearchLoadingMore.value = true
+        viewModelScope.launch {
+            runCatching {
+                SoundCloudService.searchPaged(q, filter = activeFilter, offset = offset, limit = 25)
+            }.onSuccess { res ->
+                if (q != soundCloudSearchQuery || activeFilter != _soundCloudFilter.value) return@onSuccess
+                val existing = (_soundCloudResults.value as? UiState.Success)?.data.orEmpty()
+                val nextRows = buildSoundCloudSearchRows(res, activeFilter, isFirstPage = false)
+                val merged = (existing + nextRows).distinctBy(::searchResultKey)
+                soundCloudSearchOffset = res.nextOffset
+                soundCloudSearchHasMore = res.hasMore && merged.size > existing.size
+                _soundCloudResults.value = UiState.Success(merged)
+            }
+            _soundCloudSearchLoadingMore.value = false
+        }
+    }
+
+    private fun buildSoundCloudSearchRows(
+        res: com.music.bitchord.data.soundcloud.SoundCloudSearchResults,
+        filter: SearchFilter,
+        isFirstPage: Boolean,
+    ): List<SearchResult> = buildList {
+        val visibleTracks = if (SoundCloudService.isSoundCloudUrl(soundCloudSearchQuery)) {
+            res.tracks
+        } else {
+            SoundCloudService.filterVisibleTracks(res.tracks)
+        }
+        if (isFirstPage && filter == SearchFilter.ALL) {
+            visibleTracks.firstOrNull()?.let { add(SearchResult.TopTrack(it.toSong())) }
+        }
+        visibleTracks.forEach { add(SearchResult.Track(it.toSong())) }
+        res.users.forEach { u ->
+            add(
+                SearchResult.Browse(
+                    BrowseItem(
+                        browseId = SOUNDCLOUD_ARTIST_PREFIX + u.id,
+                        title = u.name,
+                        subtitle = buildString {
+                            append("Artist")
+                            u.followersCount?.takeIf { it > 0 }?.let { append(" · $it followers") }
+                        },
+                        thumbnailUrl = u.avatarUrl,
+                        type = BrowseType.ARTIST,
+                    ),
+                ),
+            )
+        }
+        res.albums.forEach { p ->
+            add(
+                SearchResult.Browse(
+                    BrowseItem(
+                        browseId = SOUNDCLOUD_PLAYLIST_PREFIX + p.id,
+                        title = p.title,
+                        subtitle = listOfNotNull(
+                            p.owner ?: "SoundCloud",
+                            p.trackCount.takeIf { it > 0 }?.let { "$it tracks" },
+                        ).joinToString(" · "),
+                        thumbnailUrl = p.artworkUrl,
+                        type = BrowseType.ALBUM,
+                    ),
+                ),
+            )
+        }
+        res.playlists.forEach { p ->
+            add(
+                SearchResult.Browse(
+                    BrowseItem(
+                        browseId = SOUNDCLOUD_PLAYLIST_PREFIX + p.id,
+                        title = p.title,
+                        subtitle = listOfNotNull(
+                            p.owner ?: "SoundCloud",
+                            p.trackCount.takeIf { it > 0 }?.let { "$it tracks" },
+                        ).joinToString(" · "),
+                        thumbnailUrl = p.artworkUrl,
+                        type = if (p.isAlbum) BrowseType.ALBUM else BrowseType.PLAYLIST,
+                    ),
+                ),
+            )
+        }
     }
 
     /**
@@ -2517,6 +3460,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             SearchSource.LIBRARY -> loadLibrarySongs()
             SearchSource.YOUTUBE -> submitSearch()
             SearchSource.ADDONS -> if (_query.value.isNotBlank()) submitSearch()
+            SearchSource.SOUNDCLOUD -> if (_query.value.isNotBlank()) submitSearch()
         }
     }
 
@@ -2724,8 +3668,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .debounce(SUGGEST_DEBOUNCE_MS)
             .collectLatest { input ->
                 if (!stillWanted(input)) return@collectLatest
-                val fetched = YtMusicRepository.searchSuggestions(input).getOrNull()
-                    ?: return@collectLatest
+                val fetched = if (_searchSource.value == SearchSource.SOUNDCLOUD) {
+                    runCatching { SoundCloudService.searchSuggestions(input) }.getOrNull()
+                } else {
+                    YtMusicRepository.searchSuggestions(input).getOrNull()
+                } ?: return@collectLatest
                 // Asked again on the way back; the field is live throughout.
                 if (!stillWanted(input)) return@collectLatest
                 _suggestions.value = listOf(input) +
@@ -2743,7 +3690,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         suggestRequests
             .debounce(TYPEAHEAD_MEDIA_DEBOUNCE_MS)
             .collectLatest { input ->
-                if (input.isBlank()) {
+                if (_searchSource.value != SearchSource.YOUTUBE || input.isBlank()) {
                     _typeaheadResults.value = emptyList()
                     return@collectLatest
                 }
@@ -2975,6 +3922,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     ?: BrowseType.PLAYLIST
             browseId.startsWith(LocalGroups.PREFIX) -> LocalGroups.typeOf(browseId) ?: fallback
             browseId.startsWith(OfflinePlaylists.PREFIX) -> BrowseType.PLAYLIST
+            browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX) -> BrowseType.PLAYLIST
+            browseId.startsWith(SOUNDCLOUD_STATION_PREFIX) -> BrowseType.PLAYLIST
+            browseId.startsWith(SOUNDCLOUD_RELATED_PREFIX) -> BrowseType.PLAYLIST
+            browseId.startsWith(SOUNDCLOUD_ARTIST_PREFIX) -> BrowseType.ARTIST
             browseId.startsWith("UC") -> BrowseType.ARTIST
             browseId.startsWith("MPREb") || browseId.startsWith("VLOLAK") || browseId.startsWith("OLAK") -> BrowseType.ALBUM
             browseId.startsWith("VL") || browseId.startsWith("PL") -> BrowseType.PLAYLIST
@@ -3038,6 +3989,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         ) return
         if (browseId.startsWith(SPOTIFY_PAGE_PREFIX)) {
             openSpotifyPage(browseId, title, subtitle, thumbnailUrl)
+            return
+        }
+        if (browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX)) {
+            openSoundCloudPlaylist(browseId, title, subtitle, thumbnailUrl, type)
+            return
+        }
+        if (browseId.startsWith(SOUNDCLOUD_STATION_PREFIX)) {
+            openSoundCloudStation(browseId, title, subtitle, thumbnailUrl)
+            return
+        }
+        if (browseId.startsWith(SOUNDCLOUD_RELATED_PREFIX)) {
+            openSoundCloudRelatedTracks(browseId, title, subtitle, thumbnailUrl)
+            return
+        }
+        if (browseId.startsWith(SOUNDCLOUD_ARTIST_PREFIX)) {
+            openSoundCloudArtist(browseId, title, subtitle, thumbnailUrl)
             return
         }
         val resolved = browseTypeOf(browseId, type)
@@ -3238,6 +4205,391 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _detailStack.value = _detailStack.value.map {
                 if (it.browseId == browseId && it.suggestedSongs.isEmpty()) it.copy(suggestedSongs = picks) else it
             }
+        }
+    }
+
+    private fun openSoundCloudPlaylist(
+        browseId: String,
+        title: String,
+        subtitle: String,
+        thumbnailUrl: String?,
+        requestedType: BrowseType = BrowseType.PLAYLIST,
+    ) {
+        val playlistId = browseId.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX)
+        val isSpecial = playlistId in setOf("likes", "reposts", "history", "stream")
+        val initialOwned = SoundCloudRepository.isOwnedPlaylist(browseId)
+        if (initialOwned) setPlaylistOwned(browseId, true)
+        _detailStack.value += DetailPage(
+            browseId = browseId,
+            title = title,
+            subtitle = subtitle,
+            thumbnailUrl = thumbnailUrl,
+            songs = UiState.Loading,
+            type = requestedType.takeIf { it == BrowseType.ALBUM || it == BrowseType.PLAYLIST } ?: BrowseType.PLAYLIST,
+            library = if (!isSpecial && !initialOwned && SoundCloudRepository.isSignedIn()) {
+                LibraryState(
+                    playlistId = playlistId,
+                    saved = SoundCloudRepository.isPlaylistLiked(playlistId),
+                )
+            } else null,
+        )
+        viewModelScope.launch {
+            runCatching { SoundCloudService.playlistPage(playlistId, limit = if (isSpecial) 50 else 100) }
+                .onSuccess { fetched ->
+                    val pl = fetched.playlist
+                    val songs = pl.tracks.map { it.toSong() }
+                    val emptyMsg = when (playlistId) {
+                        "history" -> text(R.string.soundcloud_empty_history)
+                        "reposts" -> text(R.string.soundcloud_empty_reposts)
+                        "stream" -> text(R.string.soundcloud_empty_stream)
+                        else -> text(R.string.soundcloud_empty_tracks)
+                    }
+                    val state = if (songs.isEmpty()) UiState.Error(emptyMsg) else UiState.Success(songs)
+                    val owned = SoundCloudRepository.isOwnedPlaylist(browseId)
+                    if (owned) setPlaylistOwned(browseId, true)
+                    val resolvedType = if (pl.isAlbum) BrowseType.ALBUM else BrowseType.PLAYLIST
+                    val libState = if (!isSpecial && !owned && SoundCloudRepository.isSignedIn()) {
+                        LibraryState(
+                            playlistId = playlistId,
+                            saved = SoundCloudRepository.isPlaylistLiked(playlistId),
+                        )
+                    } else null
+                    val art = pl.artworkUrl ?: songs.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }?.thumbnailUrl
+                    val baseSub = pl.owner ?: subtitle.ifBlank { "SoundCloud" }
+                    val sub = if (pl.isPublic == false && !baseSub.contains("Private")) {
+                        listOfNotNull(baseSub.takeIf { it.isNotBlank() }, "Private").joinToString(" · ")
+                    } else {
+                        baseSub
+                    }
+                    val detailContinuation = if (isSpecial && fetched.nextHref != null && songs.isNotEmpty()) {
+                        "sc:detail:$playlistId:${fetched.nextHref}"
+                    } else null
+                    _detailStack.value = _detailStack.value.map { page ->
+                        if (page.browseId == browseId) {
+                            page.copy(
+                                title = pl.title.ifBlank { page.title },
+                                subtitle = sub,
+                                thumbnailUrl = art ?: page.thumbnailUrl,
+                                description = pl.description,
+                                type = resolvedType,
+                                library = libState,
+                                songs = state,
+                                continuation = detailContinuation,
+                            )
+                        } else page
+                    }
+                    if (owned && songs.isNotEmpty()) {
+                        val seedId = SoundCloudService.extractTrackId(songs.first().videoId)
+                        if (seedId != null) {
+                            val existingIds = songs.mapTo(HashSet()) { it.videoId }
+                            val picks = runCatching {
+                                SoundCloudService.filterVisibleTracks(SoundCloudService.relatedTracks(seedId, 12))
+                            }
+                                .getOrDefault(emptyList())
+                                .map { it.toSong() }
+                                .filterNot { it.videoId in existingIds }
+                                .take(8)
+                            if (picks.isNotEmpty()) {
+                                _detailStack.value = _detailStack.value.map { page ->
+                                    if (page.browseId == browseId && page.suggestedSongs.isEmpty()) {
+                                        page.copy(suggestedSongs = picks)
+                                    } else page
+                                }
+                            }
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _detailStack.value = _detailStack.value.map { page ->
+                        if (page.browseId == browseId) page.copy(songs = UiState.Error(err.friendly())) else page
+                    }
+                }
+        }
+    }
+
+    fun loadMoreDetail(browseId: String) {
+        val page = _detailStack.value.lastOrNull { it.browseId == browseId } ?: return
+        val token = page.continuation?.takeIf { it.startsWith("sc:") } ?: return
+        if (browseId in _detailLoadingMore.value) return
+        _detailLoadingMore.value = _detailLoadingMore.value + browseId
+        viewModelScope.launch {
+            try {
+                SoundCloudRepository.loadMoreDetailSongs(token).onSuccess { (fetchedSongs, next) ->
+                    _detailStack.value = _detailStack.value.map { current ->
+                        if (current.browseId != browseId) return@map current
+                        val existing = (current.songs as? UiState.Success)?.data ?: return@map current
+                        val known = existing.mapTo(HashSet()) { it.videoId }
+                        val added = fetchedSongs.filter { known.add(it.videoId) }
+                        current.copy(
+                            songs = UiState.Success(existing + added),
+                            continuation = if (added.isNotEmpty()) next else null,
+                        )
+                    }
+                }
+            } finally {
+                _detailLoadingMore.value = _detailLoadingMore.value - browseId
+            }
+        }
+    }
+
+    private fun openSoundCloudRelatedTracks(
+        browseId: String,
+        title: String,
+        subtitle: String,
+        thumbnailUrl: String?,
+    ) {
+        val trackId = browseId.removePrefix(SOUNDCLOUD_RELATED_PREFIX)
+        _detailStack.value += DetailPage(
+            browseId = browseId,
+            title = title,
+            subtitle = subtitle.ifBlank { "SoundCloud" },
+            thumbnailUrl = thumbnailUrl,
+            songs = UiState.Loading,
+            type = BrowseType.PLAYLIST,
+        )
+        viewModelScope.launch {
+            runCatching { SoundCloudService.relatedTracks(trackId, limit = 30) }.fold(
+                onSuccess = { tracks ->
+                    val songs = SoundCloudService.filterVisibleTracks(tracks).map { it.toSong() }
+                    val state = if (songs.isEmpty()) UiState.Error(text(R.string.soundcloud_empty_tracks)) else UiState.Success(songs)
+                    val art = thumbnailUrl ?: songs.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }?.thumbnailUrl
+                    _detailStack.value = _detailStack.value.map { page ->
+                        if (page.browseId == browseId) {
+                            page.copy(thumbnailUrl = art ?: page.thumbnailUrl, songs = state)
+                        } else page
+                    }
+                },
+                onFailure = { err ->
+                    _detailStack.value = _detailStack.value.map { page ->
+                        if (page.browseId == browseId) page.copy(songs = UiState.Error(err.friendly())) else page
+                    }
+                },
+            )
+        }
+    }
+
+    private fun openSoundCloudStation(
+        browseId: String,
+        title: String,
+        subtitle: String,
+        thumbnailUrl: String?,
+    ) {
+        val stationId = browseId.removePrefix(SOUNDCLOUD_STATION_PREFIX)
+        _detailStack.value += DetailPage(
+            browseId = browseId,
+            title = title,
+            subtitle = subtitle.ifBlank { "SoundCloud Radio" },
+            thumbnailUrl = thumbnailUrl,
+            songs = UiState.Loading,
+            type = BrowseType.PLAYLIST,
+        )
+        viewModelScope.launch {
+            runCatching { SoundCloudRepository.stationTracks(stationId) }.fold(
+                onSuccess = { (resolvedTitle, tracks) ->
+                    val state = if (tracks.isEmpty()) UiState.Error(text(R.string.soundcloud_empty_tracks)) else UiState.Success(tracks)
+                    val art = thumbnailUrl ?: tracks.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }?.thumbnailUrl
+                    _detailStack.value = _detailStack.value.map { page ->
+                        if (page.browseId == browseId) {
+                            page.copy(
+                                title = title.ifBlank { resolvedTitle },
+                                thumbnailUrl = art ?: page.thumbnailUrl,
+                                songs = state,
+                            )
+                        } else page
+                    }
+                },
+                onFailure = { err ->
+                    _detailStack.value = _detailStack.value.map { page ->
+                        if (page.browseId == browseId) page.copy(songs = UiState.Error(err.friendly())) else page
+                    }
+                },
+            )
+        }
+    }
+
+    private fun openSoundCloudArtist(
+        browseId: String,
+        title: String,
+        subtitle: String,
+        thumbnailUrl: String?,
+    ) {
+        val userId = browseId.removePrefix(SOUNDCLOUD_ARTIST_PREFIX)
+        val initialSub = if (SoundCloudRepository.isSignedIn()) {
+            SubscriptionState(
+                channelId = userId,
+                subscribed = SoundCloudRepository.isFollowing(userId),
+            )
+        } else null
+        _detailStack.value += DetailPage(
+            browseId = browseId,
+            title = title,
+            subtitle = subtitle,
+            thumbnailUrl = thumbnailUrl,
+            songs = UiState.Loading,
+            type = BrowseType.ARTIST,
+            subscription = initialSub,
+        )
+        viewModelScope.launch {
+            runCatching { SoundCloudService.userProfile(userId) }
+                .onSuccess { profile ->
+                    val visibleTracks = SoundCloudService.filterVisibleTracks(profile.tracks)
+                    val visibleTopTracks = SoundCloudService.filterVisibleTracks(profile.topTracks)
+                    val visibleReposts = SoundCloudService.filterVisibleTracks(profile.reposts)
+                    // Use SoundCloud's own /users/:id/toptracks order for Popular tracks.
+                    // Only fall back to sorting uploads by play count if toptracks returned empty.
+                    val popularTracks = visibleTopTracks.ifEmpty {
+                        visibleTracks.sortedByDescending { it.playbackCount ?: 0L }.take(25)
+                    }
+                    val songs = popularTracks.map { it.toSong() }
+                    val latestRelease = SoundCloudService.latestReleaseShelfItem(
+                        tracks = visibleTracks,
+                        playlists = profile.playlists,
+                    )
+                    fun trackShelfItem(track: SoundCloudTrack): ShelfItem {
+                        val s = track.toSong()
+                        val sub = listOfNotNull(
+                            s.artist.takeIf { it.isNotBlank() },
+                            s.durationText?.takeIf { it.isNotBlank() },
+                        ).joinToString(" • ")
+                        return ShelfItem(
+                            title = s.title,
+                            subtitle = sub,
+                            thumbnailUrl = s.thumbnailUrl,
+                            videoId = s.videoId,
+                            browseId = null,
+                            isPreview = track.snipped,
+                        )
+                    }
+                    fun playlistShelfItem(pl: SoundCloudPlaylist): ShelfItem = ShelfItem(
+                        title = pl.title,
+                        subtitle = listOfNotNull(
+                            if (pl.isAlbum) "Album" else "Playlist",
+                            pl.owner ?: profile.user.name,
+                            pl.trackCount.takeIf { it > 0 }?.let { "$it tracks" },
+                        ).joinToString(" · "),
+                        thumbnailUrl = pl.artworkUrl,
+                        videoId = null,
+                        browseId = SOUNDCLOUD_PLAYLIST_PREFIX + pl.id,
+                    )
+                    val albums = profile.playlists.filter { it.isAlbum }
+                    val sets = profile.playlists.filterNot { it.isAlbum }
+                    val sections = buildList {
+                        if (visibleTracks.isNotEmpty()) {
+                            add(
+                                HomeShelf(
+                                    title = "Tracks",
+                                    items = visibleTracks.map(::trackShelfItem),
+                                    layout = ShelfLayout.LIST,
+                                ),
+                            )
+                        }
+                        if (albums.isNotEmpty()) {
+                            add(HomeShelf(title = "Albums", items = albums.map(::playlistShelfItem)))
+                        }
+                        if (sets.isNotEmpty()) {
+                            add(HomeShelf(title = "Playlists", items = sets.map(::playlistShelfItem)))
+                        }
+                        val repostItems = visibleReposts.map(::trackShelfItem) +
+                            profile.repostedPlaylists.map(::playlistShelfItem)
+                        if (repostItems.isNotEmpty()) {
+                            add(HomeShelf(title = "Reposts", items = repostItems))
+                        }
+                        val likeItems = SoundCloudService.filterVisibleTracks(profile.likes).map(::trackShelfItem) +
+                            profile.likedPlaylists.map(::playlistShelfItem)
+                        if (likeItems.isNotEmpty()) {
+                            add(HomeShelf(title = "Likes", items = likeItems))
+                        }
+                        if (profile.followers.isNotEmpty()) {
+                            add(
+                                HomeShelf(
+                                    title = "Followers",
+                                    items = profile.followers.map { u ->
+                                        ShelfItem(
+                                            title = u.name,
+                                            subtitle = u.followersCount?.let { "$it followers" } ?: "@${u.handle}",
+                                            thumbnailUrl = u.avatarUrl,
+                                            videoId = null,
+                                            browseId = SOUNDCLOUD_ARTIST_PREFIX + u.id,
+                                        )
+                                    },
+                                ),
+                            )
+                        }
+                        if (profile.followings.isNotEmpty()) {
+                            add(
+                                HomeShelf(
+                                    title = "Following",
+                                    items = profile.followings.map { u ->
+                                        ShelfItem(
+                                            title = u.name,
+                                            subtitle = u.followersCount?.let { "$it followers" } ?: "@${u.handle}",
+                                            thumbnailUrl = u.avatarUrl,
+                                            videoId = null,
+                                            browseId = SOUNDCLOUD_ARTIST_PREFIX + u.id,
+                                        )
+                                    },
+                                ),
+                            )
+                        }
+                        if (profile.relatedArtists.isNotEmpty()) {
+                            add(
+                                HomeShelf(
+                                    title = "Fans Also Like",
+                                    items = profile.relatedArtists.map { u ->
+                                        ShelfItem(
+                                            title = u.name,
+                                            subtitle = u.followersCount?.let { "$it followers" } ?: "@${u.handle}",
+                                            thumbnailUrl = u.avatarUrl,
+                                            videoId = null,
+                                            browseId = SOUNDCLOUD_ARTIST_PREFIX + u.id,
+                                        )
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                    val isOwnProfile = SoundCloudRepository.me.value?.id == userId
+                    scArtistStats[browseId] = Triple(
+                        profile.user.followersCount,
+                        profile.user.followingsCount,
+                        profile.user.trackCount,
+                    )
+                    val stats = formatSoundCloudArtistStats(
+                        profile.user.followersCount,
+                        profile.user.followingsCount,
+                        profile.user.trackCount,
+                    )
+                    val subState = if (SoundCloudRepository.isSignedIn() && !isOwnProfile) {
+                        SubscriptionState(
+                            channelId = userId,
+                            subscribed = SoundCloudRepository.isFollowing(userId),
+                        )
+                    } else null
+                    _detailStack.value = _detailStack.value.map { page ->
+                        if (page.browseId == browseId) {
+                            page.copy(
+                                title = profile.user.name.ifBlank { page.title },
+                                subtitle = stats ?: page.subtitle,
+                                thumbnailUrl = profile.user.avatarUrl ?: page.thumbnailUrl,
+                                description = profile.user.description,
+                                subscriberCountText = stats,
+                                subscription = subState,
+                                latestRelease = latestRelease,
+                                songs = if (songs.isEmpty() && sections.isEmpty()) {
+                                    UiState.Error(text(R.string.no_tracks_here))
+                                } else {
+                                    UiState.Success(songs)
+                                },
+                                sections = sections,
+                            )
+                        } else page
+                    }
+                }
+                .onFailure { err ->
+                    _detailStack.value = _detailStack.value.map { page ->
+                        if (page.browseId == browseId) page.copy(songs = UiState.Error(err.friendly())) else page
+                    }
+                }
         }
     }
 
@@ -3627,11 +4979,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         onResult: (Result<List<Song>>) -> Unit,
     ) {
         viewModelScope.launch {
-            val result = when (val local = localPageState(browseId)) {
-                is UiState.Success -> Result.success(local.data)
-                is UiState.Error -> Result.failure(IllegalStateException(local.message))
-                UiState.Loading -> Result.failure(IllegalStateException(text(R.string.no_tracks_here)))
-                null -> YtMusicRepository.allSongs(browseId)
+            val result = when {
+                browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX) -> runCatching {
+                    SoundCloudService.playlist(browseId.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX)).tracks.map { it.toSong() }
+                }
+                browseId.startsWith(SOUNDCLOUD_STATION_PREFIX) -> runCatching {
+                    SoundCloudRepository.stationTracks(browseId.removePrefix(SOUNDCLOUD_STATION_PREFIX)).second
+                }
+                browseId.startsWith(SOUNDCLOUD_ARTIST_PREFIX) -> runCatching {
+                    val profile = SoundCloudService.userProfile(browseId.removePrefix(SOUNDCLOUD_ARTIST_PREFIX))
+                    val tracks = SoundCloudService.filterVisibleTracks(profile.tracks)
+                        .ifEmpty { SoundCloudService.filterVisibleTracks(profile.reposts) }
+                        .ifEmpty { profile.likes }
+                    tracks.map { it.toSong() }
+                }
+                else -> when (val local = localPageState(browseId)) {
+                    is UiState.Success -> Result.success(local.data)
+                    is UiState.Error -> Result.failure(IllegalStateException(local.message))
+                    UiState.Loading -> Result.failure(IllegalStateException(text(R.string.no_tracks_here)))
+                    null -> YtMusicRepository.allSongs(browseId)
+                }
             }
             onResult(result.map { it.withArtwork(artworkFallback) })
         }

@@ -239,4 +239,12 @@
         <item quantity="many">%1$d элементов</item>
         <item quantity="other">%1$d элемента</item>
     </plurals>
+    <string name="search_soundcloud_hint">Поиск в SoundCloud или вставьте ссылку</string>
+    <string name="search_soundcloud_empty">Ищите треки, плейлисты и исполнителей в SoundCloud или вставьте ссылку soundcloud.com.</string>
+    <string name="search_soundcloud_no_results">В SoundCloud нет совпадений для «%1$s».</string>
+    <string name="sign_in_soundcloud">Войти в SoundCloud</string>
+    <string name="sign_in_with_soundcloud">Войти через SoundCloud</string>
+    <string name="saved_to_soundcloud">Сохранено в SoundCloud</string>
+    <string name="library_sign_in_soundcloud_description">Войдите в аккаунт SoundCloud, чтобы видеть понравившиеся треки, плейлисты, подписки и историю прослушиваний.</string>
+    <string name="mixes_none_soundcloud">Станций SoundCloud пока нет. Войдите или продолжайте слушать, чтобы создать их.</string>
 </resources>

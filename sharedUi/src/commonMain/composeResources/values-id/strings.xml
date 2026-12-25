@@ -236,4 +236,12 @@
     <plurals name="library_item_count">
         <item quantity="other">%1$d item</item>
     </plurals>
+    <string name="search_soundcloud_hint">Cari SoundCloud atau tempel tautan</string>
+    <string name="search_soundcloud_empty">Cari lagu, playlist, dan artis di SoundCloud, atau tempel tautan soundcloud.com.</string>
+    <string name="search_soundcloud_no_results">Tidak ada hasil di SoundCloud untuk “%1$s”.</string>
+    <string name="sign_in_soundcloud">Masuk ke SoundCloud</string>
+    <string name="sign_in_with_soundcloud">Masuk dengan SoundCloud</string>
+    <string name="saved_to_soundcloud">Disimpan ke SoundCloud</string>
+    <string name="library_sign_in_soundcloud_description">Masuk ke akun SoundCloud Anda untuk melihat trek yang disukai, playlist, yang diikuti, dan riwayat putar.</string>
+    <string name="mixes_none_soundcloud">Belum ada stasiun SoundCloud. Masuk atau terus dengarkan untuk membuat stasiun Anda.</string>
 </resources>

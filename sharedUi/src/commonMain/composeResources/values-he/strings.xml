@@ -238,4 +238,12 @@
         <item quantity="two">%1$d פריטים</item>
         <item quantity="other">%1$d פריטים</item>
     </plurals>
+    <string name="search_soundcloud_hint">חפש ב-SoundCloud או הדבק קישור</string>
+    <string name="search_soundcloud_empty">חפש רצועות, רשימות השמעה ואמנים ב-SoundCloud, או הדבק קישור soundcloud.com.</string>
+    <string name="search_soundcloud_no_results">שום דבר ב-SoundCloud אינו תואם ל-“%1$s”.</string>
+    <string name="sign_in_soundcloud">התחבר אל SoundCloud</string>
+    <string name="sign_in_with_soundcloud">התחבר עם SoundCloud</string>
+    <string name="saved_to_soundcloud">נשמר ב-SoundCloud</string>
+    <string name="library_sign_in_soundcloud_description">התחבר לחשבון SoundCloud שלך כדי לראות רצועות שאהבת, פלייליסטים, נעקבים והיסטוריית האזנה.</string>
+    <string name="mixes_none_soundcloud">אין עדיין תחנות SoundCloud. התחבר או המשך להאזין כדי ליצור תחנות.</string>
 </resources>

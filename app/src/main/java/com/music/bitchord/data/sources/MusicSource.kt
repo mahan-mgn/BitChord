@@ -52,6 +52,8 @@ data class SourceStream(
      * reproduces the stream already playing.
      */
     val sourceConfigId: String? = null,
+    /** True when the resolved stream is a 30-second Go+ preview snippet. */
+    val isPreview: Boolean = false,
 )
 
 /**

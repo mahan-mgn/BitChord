@@ -150,7 +150,7 @@ fun Modifier.lightweightLiquidGlass(
     } else {
         Color(0xFF121212)
     }
-    val shapeProvider = ShapeProvider { shape }
+    val shapeProvider = remember(shape) { ShapeProvider { shape } }
 
     return clip(shape)
         .background(

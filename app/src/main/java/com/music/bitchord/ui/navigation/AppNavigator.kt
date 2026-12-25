@@ -27,6 +27,8 @@ sealed interface AppRoute {
     data object History : AppRoute
     data object Discord : AppRoute
     data object Spotify : AppRoute
+    data object SoundCloud : AppRoute
+    data class SoundCloudBehindTrack(val trackId: String, val fallbackTitle: String? = null) : AppRoute
     data object Downloads : AppRoute
 
     /** Settings → Backup and Restore → Google Drive backup. */

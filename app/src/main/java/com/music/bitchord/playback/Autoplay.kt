@@ -101,6 +101,28 @@ suspend fun loadAutoplayTracks(
     seedSong: Song,
     limit: Int = MAX_QUEUED_AUTOPLAY,
 ): Result<List<Song>> {
+    // Native SoundCloud station / related-tracks radio for SoundCloud tracks.
+    val scTrackId = com.music.bitchord.data.soundcloud.SoundCloudService.extractTrackId(seedSong.videoId)
+    if (scTrackId != null) {
+        val scRelated = runCatching {
+            com.music.bitchord.data.soundcloud.SoundCloudService.filterVisibleTracks(
+                com.music.bitchord.data.soundcloud.SoundCloudService.relatedTracks(scTrackId, limit = limit + 10),
+            ).map { it.toSong() }
+        }.getOrDefault(emptyList())
+        if (scRelated.isNotEmpty()) {
+            val extra = QueueBuilder.extend(existing, scRelated, limit, preferVideos = false)
+            if (extra.isNotEmpty()) {
+                return Result.success(extra.map {
+                    it.copy(
+                        radioName = seedSong.radioName,
+                        playbackSource = seedSong.playbackSource,
+                        playbackSourceType = seedSong.playbackSourceType,
+                        playbackSourceId = seedSong.playbackSourceId,
+                    ).asQueueEntry(QueueTier.AUTOPLAY)
+                })
+            }
+        }
+    }
     val seed = youtubeSeedFor(seedSong) ?: return Result.success(emptyList())
     // A music video plays on with music videos, as YouTube Music does — unless
     // they would only be converted again, when the station's songs are the answer.

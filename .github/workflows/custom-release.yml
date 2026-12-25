@@ -1,0 +1,156 @@
+name: Custom Signed Release (Android)
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag (e.g. v1.12)
+        required: false
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish (leave blank to use build.gradle.kts version)
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Signed APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Resolve version and tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          gradle_ver=$(sed -n 's/.*extra\["bitchordVersionName"\]\s*=\s*"\([^"]*\)".*/\1/p' build.gradle.kts | head -n1)
+          if [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+            ver="${tag#v}"
+          else
+            ver="$gradle_ver"
+            tag="v${ver}"
+          fi
+          if [ -z "$ver" ]; then
+            echo "::error::Could not determine version from tag or build.gradle.kts."
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          echo "Publishing $tag (version $ver, gradle version $gradle_ver)"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Setup secrets (Keystore & local.properties)
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
+          LISTEN_TOGETHER_SERVER: ${{ secrets.LISTEN_TOGETHER_SERVER }}
+          ADDON_AUTH_SERVER: ${{ secrets.ADDON_AUTH_SERVER }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          {
+            echo "LASTFM_API_KEY=${LASTFM_API_KEY}"
+            echo "LASTFM_SECRET=${LASTFM_SECRET}"
+            echo "LISTEN_TOGETHER_SERVER=${LISTEN_TOGETHER_SERVER}"
+            echo "ADDON_AUTH_SERVER=${ADDON_AUTH_SERVER}"
+          } > local.properties
+
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing Android signing secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD)."
+            exit 1
+          fi
+
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > bitchord-release.jks
+          {
+            echo "storeFile=bitchord-release.jks"
+            echo "storePassword=${KEYSTORE_PASSWORD}"
+            echo "keyAlias=${KEY_ALIAS}"
+            echo "keyPassword=${KEY_PASSWORD}"
+          } > keystore.properties
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build signed prod release APKs
+        run: ./gradlew assembleProdRelease
+
+      - name: Stage release APKs for in-app updater
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          mkdir -p dist
+          shopt -s nullglob
+
+          copy_one() {
+            local pattern="$1"
+            local dest="$2"
+            local matches=($pattern)
+            if [ "${#matches[@]}" -gt 0 ]; then
+              cp "${matches[0]}" "dist/${dest}"
+              echo "Staged ${dest} from ${matches[0]}"
+            else
+              echo "::warning::No APK matched ${pattern}"
+            fi
+          }
+
+          copy_one "app/build/outputs/apk/prod/release/*universal*release*.apk" "BitChord-${TAG}.apk"
+          copy_one "app/build/outputs/apk/prod/release/*arm64-v8a*release*.apk" "BitChord-${TAG}_arm64-v8a.apk"
+          copy_one "app/build/outputs/apk/prod/release/*armeabi-v7a*release*.apk" "BitChord-${TAG}_armeabi-v7a.apk"
+          copy_one "app/build/outputs/apk/prod/release/*x86_64*release*.apk" "BitChord-${TAG}_x86_64.apk"
+
+          if [ -z "$(ls -A dist)" ]; then
+            echo "::error::No phone APKs found in app/build/outputs/apk/prod/release/."
+            ls -la app/build/outputs/apk/prod/release/ || true
+            exit 1
+          fi
+
+          (cd dist && sha256sum *.apk > SHA256SUMS)
+          ls -lh dist
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          upstream_notes=$(curl -fsSL "https://api.github.com/repos/TeamBitChord/BitChord/releases/tags/${TAG}" | jq -r '.body // empty' || true)
+          {
+            echo "Custom BitChord build with **SoundCloud** and **performance optimizations** preserved."
+            if [ -n "$upstream_notes" ]; then
+              echo ""
+              echo "---"
+              echo "### Upstream ${TAG} Notes"
+              echo ""
+              echo "$upstream_notes"
+            fi
+          } > release-notes.md
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md --latest
+          else
+            gh release create "$TAG" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --target main \
+              --title "BitChord ${TAG} (SoundCloud)" \
+              --notes-file release-notes.md \
+              --latest
+          fi

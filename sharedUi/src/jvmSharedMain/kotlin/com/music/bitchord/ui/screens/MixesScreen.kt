@@ -46,6 +46,7 @@ import com.music.bitchord.data.model.artworkAt
 import com.music.bitchord.sharedui.resources.Res
 import com.music.bitchord.sharedui.resources.ic_logo
 import com.music.bitchord.sharedui.resources.mixes_none
+import com.music.bitchord.sharedui.resources.mixes_none_soundcloud
 import com.music.bitchord.sharedui.resources.mixes_yours
 import com.music.bitchord.sharedui.resources.retry
 import com.music.bitchord.ui.components.MessageState
@@ -89,6 +90,9 @@ fun MixesScreen(
     modifier: Modifier = Modifier,
     /** Holding a card: the playlist menu, as on Home. */
     onItemLongPress: ((ShelfItem) -> Unit)? = null,
+    soundCloudMode: Boolean = false,
+    allowSignedOutContent: Boolean = false,
+    sourceSwitcher: (@Composable () -> Unit)? = null,
 ) {
     val sections = remember(state) { (state as? UiState.Success)?.data?.let(::groupMixes) }
     PullToRefresh(
@@ -114,16 +118,29 @@ fun MixesScreen(
                             start = PAGE_GUTTER,
                             end = PAGE_GUTTER,
                             top = 8.dp,
-                            bottom = 14.dp,
+                            bottom = if (sourceSwitcher != null) 8.dp else 14.dp,
                         ),
                     )
                 }
             }
+            if (sourceSwitcher != null) {
+                item(key = "mixes-source-switcher") {
+                    Box(Modifier.padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 12.dp)) {
+                        sourceSwitcher()
+                    }
+                }
+            }
             // Every mix here is made from an account's listening; signed out
-            // there is nothing to show but the way in.
+            // there is nothing to show but the way in (unless public stations exist).
             if (!signedIn) {
-                item(key = "sign-in") { SignInBanner(onSignIn = onSignIn) }
-                return@LazyColumn
+                item(key = "sign-in") {
+                    SignInBanner(
+                        onSignIn = onSignIn,
+                        soundCloudMode = soundCloudMode,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+                if (!allowSignedOutContent) return@LazyColumn
             }
             when (state) {
                 is UiState.Loading -> feedSkeleton()
@@ -132,7 +149,13 @@ fun MixesScreen(
                 }
                 is UiState.Success -> {
                     if (sections == null || sections.isEmpty) {
-                        item(key = "empty") { MessageState(stringResource(Res.string.mixes_none)) }
+                        item(key = "empty") {
+                            MessageState(
+                                stringResource(
+                                    if (soundCloudMode) Res.string.mixes_none_soundcloud else Res.string.mixes_none,
+                                ),
+                            )
+                        }
                     } else {
                         if (sections.stations.isNotEmpty()) {
                             item(key = "stations") {

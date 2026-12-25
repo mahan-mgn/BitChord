@@ -58,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -69,12 +70,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.R
+import com.music.bitchord.data.model.CatalogSource
 import com.music.bitchord.data.proxy.ProxyMode
 import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.data.settings.AudioQuality
+import com.music.bitchord.data.settings.SoundCloudStreamFormat
 import com.music.bitchord.data.settings.permits
 import com.music.bitchord.data.smb.SmbRepository
 import com.music.bitchord.data.webdav.WebDavRepository
-import com.music.bitchord.data.settings.AudioQuality
 import com.music.bitchord.data.sources.AddonSource
 import com.music.bitchord.data.sources.SourceConfig
 import com.music.bitchord.data.sources.SourceHealth
@@ -209,6 +212,140 @@ fun SourcesScreen(
             .padding(contentPadding),
     ) {
         SettingsPageTitle(stringResource(R.string.source))
+
+        val activeCatalog by AppSettings.catalogSource.collectAsStateWithLifecycle()
+        val scStreamFormat by AppSettings.soundCloudStreamFormat.collectAsStateWithLifecycle()
+        val hideScPreviews by AppSettings.hideSoundCloudPreviews.collectAsStateWithLifecycle()
+        val autoMatchScPreviews by AppSettings.soundCloudAutoMatchPreviews.collectAsStateWithLifecycle()
+        val scLiveComments by AppSettings.soundCloudLiveComments.collectAsStateWithLifecycle()
+        SettingsGroup(
+            header = stringResource(R.string.soundcloud_primary_service),
+            footer = stringResource(R.string.soundcloud_primary_service_subtitle),
+        ) {
+            SettingsRow(
+                icon = SfIcons.PlayCircle,
+                title = stringResource(R.string.search_source_youtube),
+                trailing = if (activeCatalog == CatalogSource.YOUTUBE_MUSIC) {
+                    {
+                        Icon(
+                            imageVector = SfIcons.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                } else null,
+                onClick = { AppSettings.setCatalogSource(CatalogSource.YOUTUBE_MUSIC) },
+            )
+            RowDivider()
+            SettingsRow(
+                icon = SfIcons.Cloud,
+                title = stringResource(R.string.soundcloud),
+                trailing = if (activeCatalog == CatalogSource.SOUNDCLOUD) {
+                    {
+                        Icon(
+                            imageVector = SfIcons.Check,
+                            contentDescription = null,
+                            tint = Color(0xFFFF5500),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                } else null,
+                onClick = { AppSettings.setCatalogSource(CatalogSource.SOUNDCLOUD) },
+            )
+        }
+
+        val scEnabled by AppSettings.soundCloudEnabled.collectAsStateWithLifecycle()
+        SettingsGroup(
+            header = stringResource(R.string.soundcloud),
+        ) {
+            SettingsRow(
+                icon = SfIcons.Cloud,
+                title = stringResource(R.string.soundcloud_enabled),
+                subtitle = stringResource(R.string.soundcloud_enabled_subtitle),
+                trailing = {
+                    IosSwitch(
+                        checked = scEnabled,
+                        onCheckedChange = { enabled ->
+                            AppSettings.setSoundCloudEnabled(enabled)
+                            if (!enabled && activeCatalog == CatalogSource.SOUNDCLOUD) {
+                                AppSettings.setCatalogSource(CatalogSource.YOUTUBE_MUSIC)
+                            }
+                        },
+                    )
+                },
+                onClick = {
+                    val next = !scEnabled
+                    AppSettings.setSoundCloudEnabled(next)
+                    if (!next && activeCatalog == CatalogSource.SOUNDCLOUD) {
+                        AppSettings.setCatalogSource(CatalogSource.YOUTUBE_MUSIC)
+                    }
+                },
+            )
+            if (scEnabled) {
+                RowDivider()
+                SettingsRow(
+                    icon = SfIcons.GraphicEq,
+                    title = stringResource(R.string.soundcloud_stream_format),
+                    subtitle = stringResource(
+                        when (scStreamFormat) {
+                            SoundCloudStreamFormat.AUTO -> R.string.soundcloud_stream_format_auto_detail
+                            SoundCloudStreamFormat.MP3 -> R.string.soundcloud_stream_format_mp3_detail
+                            SoundCloudStreamFormat.OPUS -> R.string.soundcloud_stream_format_opus_detail
+                        },
+                    ),
+                )
+                SegmentedControl(
+                    options = listOf(
+                        stringResource(R.string.soundcloud_stream_format_auto),
+                        stringResource(R.string.soundcloud_stream_format_mp3),
+                        stringResource(R.string.soundcloud_stream_format_opus),
+                    ),
+                    selectedIndex = SoundCloudStreamFormat.entries.indexOf(scStreamFormat),
+                    onSelect = { AppSettings.setSoundCloudStreamFormat(SoundCloudStreamFormat.entries[it]) },
+                    modifier = Modifier.padding(start = TEXT_INSET, end = ROW_INSET, bottom = 14.dp),
+                )
+                RowDivider()
+                SettingsRow(
+                    icon = SfIcons.VisibilityOff,
+                    title = stringResource(R.string.soundcloud_hide_previews),
+                    subtitle = stringResource(R.string.soundcloud_hide_previews_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = hideScPreviews,
+                            onCheckedChange = AppSettings::setHideSoundCloudPreviews,
+                        )
+                    },
+                    onClick = { AppSettings.setHideSoundCloudPreviews(!hideScPreviews) },
+                )
+                RowDivider()
+                SettingsRow(
+                    icon = SfIcons.Tune,
+                    title = stringResource(R.string.soundcloud_auto_match_previews),
+                    subtitle = stringResource(R.string.soundcloud_auto_match_previews_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = autoMatchScPreviews,
+                            onCheckedChange = AppSettings::setSoundCloudAutoMatchPreviews,
+                        )
+                    },
+                    onClick = { AppSettings.setSoundCloudAutoMatchPreviews(!autoMatchScPreviews) },
+                )
+                RowDivider()
+                SettingsRow(
+                    icon = SfIcons.Info,
+                    title = stringResource(R.string.soundcloud_live_comments),
+                    subtitle = stringResource(R.string.soundcloud_live_comments_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = scLiveComments,
+                            onCheckedChange = AppSettings::setSoundCloudLiveComments,
+                        )
+                    },
+                    onClick = { AppSettings.setSoundCloudLiveComments(!scLiveComments) },
+                )
+            }
+        }
 
         SettingsGroup(
             header = stringResource(R.string.sources_order_header),
@@ -876,6 +1013,7 @@ private fun SourceRow(
                 SourceKind.CUSTOM_MODULE -> SfIcons.Extension
                 SourceKind.MODULE -> SfIcons.Extension
                 SourceKind.JIOSAAVN -> SfIcons.GraphicEq // or some other icon
+                SourceKind.SOUNDCLOUD -> SfIcons.Cloud
                 SourceKind.YOUTUBE -> SfIcons.PlayCircle
             },
             contentDescription = null,
@@ -1101,6 +1239,7 @@ private fun AudioQuality.localizedLabel(): String = stringResource(
 private fun SourceConfig.statusLine(health: SourceHealth?): String = when {
     !isComplete -> stringResource(R.string.source_setup_required)
     kind == SourceKind.JIOSAAVN -> stringResource(R.string.jiosaavn_mismatch_warning)
+    kind == SourceKind.SOUNDCLOUD -> stringResource(R.string.soundcloud_mismatch_warning)
     // Downloads are a line of their own under this one — see [SourceRow].
     health is SourceHealth.Ok -> listOfNotNull(
         health.detail,

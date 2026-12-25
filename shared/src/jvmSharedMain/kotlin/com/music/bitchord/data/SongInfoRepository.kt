@@ -56,12 +56,24 @@ fun compactCount(raw: String): String {
 
 /** Loaded only when requested. Counts belong to this exact upload, never a search match. */
 object SongInfoRepository {
+    /**
+     * Optional platform-registered resolver for non-YouTube catalogue tracks (e.g. SoundCloud).
+     * Returns null when [song] is not handled by that catalogue.
+     */
+    @Volatile
+    var externalInfoLoader: (suspend (Song) -> SongInfo?)? = null
+
     private val client = HttpClient(OkHttp) {
         engine { preconfigured = Http.client }
         install(HttpTimeout) { requestTimeoutMillis = 15_000 }
     }
 
     suspend fun load(song: Song): SongInfo = withContext(Dispatchers.IO) {
+        if (song.localUri == null) {
+            externalInfoLoader?.let { loader ->
+                runCatching { loader(song) }.getOrNull()?.let { return@withContext it }
+            }
+        }
         if (song.localUri != null || !Regex("[A-Za-z0-9_-]{11}").matches(song.videoId)) {
             return@withContext SongInfo(album = song.albumName)
         }

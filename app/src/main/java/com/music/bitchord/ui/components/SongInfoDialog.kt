@@ -28,8 +28,12 @@ import com.music.bitchord.data.SongInfo
 import com.music.bitchord.data.SongInfoRepository
 import com.music.bitchord.data.compactCount
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.soundcloud.SoundCloudComment
+import com.music.bitchord.data.soundcloud.SoundCloudService
+import com.music.bitchord.data.soundcloud.SoundCloudTrack
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import java.util.Locale
 
 // Body height adapts to the 5 standard rows (measured), so it fits any phone/font like before.
 
@@ -50,6 +54,16 @@ internal fun SongInfoDialog(song: Song, onDismiss: () -> Unit) {
     val info by produceState<SongInfo?>(null, song, retry) {
         value = null
         value = SongInfoRepository.load(song)
+    }
+    val scTrackId = remember(song.videoId) { SoundCloudService.extractTrackId(song.videoId) }
+    val scComments by produceState<List<SoundCloudComment>>(emptyList(), scTrackId, retry) {
+        value = if (scTrackId != null) SoundCloudService.trackComments(scTrackId, limit = 30) else emptyList()
+    }
+    val scRelated by produceState<List<SoundCloudTrack>>(emptyList(), scTrackId, retry) {
+        value = if (scTrackId != null) {
+            runCatching { SoundCloudService.filterVisibleTracks(SoundCloudService.relatedTracks(scTrackId, limit = 6)) }
+                .getOrDefault(emptyList())
+        } else emptyList()
     }
     val creditsScroll = rememberScrollState()
     val onSurface = MaterialTheme.colorScheme.onSurface
@@ -82,9 +96,14 @@ internal fun SongInfoDialog(song: Song, onDismiss: () -> Unit) {
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (song.artist.isNotBlank()) {
+                val displayArtist = info?.credits
+                    ?.firstOrNull { it.role.equals("Artist", ignoreCase = true) }
+                    ?.text
+                    ?.takeIf { it.isNotBlank() }
+                    ?: song.artist
+                if (displayArtist.isNotBlank()) {
                     Text(
-                        text = song.artist,
+                        text = displayArtist,
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
                         color = onSurface.copy(alpha = 0.6f),
                         textAlign = TextAlign.Center,
@@ -123,6 +142,14 @@ internal fun SongInfoDialog(song: Song, onDismiss: () -> Unit) {
                             info?.credits?.takeIf { it.isNotEmpty() }?.forEach { credit ->
                                 AlertRule(Modifier.padding(start = 16.dp))
                                 SongInfoCreditRow(role = credit.role, names = credit.text)
+                            }
+                            if (scComments.isNotEmpty()) {
+                                AlertRule(Modifier.padding(start = 16.dp))
+                                SongInfoCommentsSection(scComments)
+                            }
+                            if (scRelated.isNotEmpty()) {
+                                AlertRule(Modifier.padding(start = 16.dp))
+                                SongInfoRelatedSection(scRelated)
                             }
                             if (info?.failed == true) {
                                 Text(
@@ -232,5 +259,80 @@ private fun SongInfoCreditRow(role: String, names: String) {
             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
             color = onSurface,
         )
+    }
+}
+
+@Composable
+private fun SongInfoCommentsSection(comments: List<SoundCloudComment>) {
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val sorted = remember(comments) {
+        comments.sortedWith(compareBy<SoundCloudComment> { it.timestampMs == null }.thenBy { it.timestampMs ?: Long.MAX_VALUE })
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "Timed Comments (${comments.size})",
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
+            color = onSurface.copy(alpha = 0.6f),
+        )
+        sorted.take(15).forEach { c ->
+            Column(Modifier.fillMaxWidth()) {
+                val tsLabel = c.timestampMs?.let { ms ->
+                    val s = (ms / 1000L).coerceAtLeast(0L)
+                    String.format(Locale.ROOT, " · at %d:%02d", s / 60L, s % 60L)
+                }.orEmpty()
+                Text(
+                    text = "${c.author}$tsLabel",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = onSurface.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = c.body,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
+                    color = onSurface.copy(alpha = 0.72f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongInfoRelatedSection(tracks: List<SoundCloudTrack>) {
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "Related Tracks (${tracks.size})",
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
+            color = onSurface.copy(alpha = 0.6f),
+        )
+        tracks.take(5).forEach { track ->
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = onSurface.copy(alpha = 0.9f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = track.artist,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = onSurface.copy(alpha = 0.6f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }

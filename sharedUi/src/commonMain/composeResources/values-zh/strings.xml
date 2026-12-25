@@ -236,4 +236,12 @@
     <plurals name="library_item_count">
         <item quantity="other">%1$d 项</item>
     </plurals>
+    <string name="search_soundcloud_hint">搜索 SoundCloud 或粘贴链接</string>
+    <string name="search_soundcloud_empty">在 SoundCloud 上搜索曲目、播放列表和艺人，或粘贴 soundcloud.com 链接。</string>
+    <string name="search_soundcloud_no_results">SoundCloud 上没有与“%1$s”匹配的内容。</string>
+    <string name="sign_in_soundcloud">登录 SoundCloud</string>
+    <string name="sign_in_with_soundcloud">使用 SoundCloud 登录</string>
+    <string name="saved_to_soundcloud">已保存到 SoundCloud</string>
+    <string name="library_sign_in_soundcloud_description">登录您的 SoundCloud 账号以查看喜欢的曲目、播放列表、关注的人和收听历史。</string>
+    <string name="mixes_none_soundcloud">暂无 SoundCloud 电台。请登录或继续收听以生成电台。</string>
 </resources>

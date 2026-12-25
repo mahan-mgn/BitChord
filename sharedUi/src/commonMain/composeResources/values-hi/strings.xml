@@ -237,4 +237,12 @@
         <item quantity="one">%1$d आइटम</item>
         <item quantity="other">%1$d आइटम</item>
     </plurals>
+    <string name="search_soundcloud_hint">SoundCloud खोजें या लिंक पेस्ट करें</string>
+    <string name="search_soundcloud_empty">SoundCloud पर ट्रैक, प्लेलिस्ट और कलाकार खोजें, या soundcloud.com लिंक पेस्ट करें।</string>
+    <string name="search_soundcloud_no_results">SoundCloud पर “%1$s” से कुछ भी मेल नहीं खाता।</string>
+    <string name="sign_in_soundcloud">SoundCloud में साइन इन करें</string>
+    <string name="sign_in_with_soundcloud">SoundCloud से साइन इन करें</string>
+    <string name="saved_to_soundcloud">SoundCloud में सहेजा गया</string>
+    <string name="library_sign_in_soundcloud_description">अपने पसंदीदा ट्रैक, प्लेलिस्ट, फ़ॉलोइंग और सुनने का इतिहास देखने के लिए SoundCloud खाते में साइन इन करें।</string>
+    <string name="mixes_none_soundcloud">अभी तक कोई SoundCloud स्टेशन नहीं है। अपने स्टेशन बनाने के लिए साइन इन करें या सुनना जारी रखें।</string>
 </resources>

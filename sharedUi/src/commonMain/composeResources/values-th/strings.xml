@@ -236,4 +236,12 @@
     <plurals name="library_item_count">
         <item quantity="other">%1$d รายการ</item>
     </plurals>
+    <string name="search_soundcloud_hint">ค้นหา SoundCloud หรือวางลิงก์</string>
+    <string name="search_soundcloud_empty">ค้นหาแทร็ก เพลย์ลิสต์ และศิลปินบน SoundCloud หรือวางลิงก์ soundcloud.com</string>
+    <string name="search_soundcloud_no_results">ไม่มีรายการใดบน SoundCloud ที่ตรงกับ “%1$s”</string>
+    <string name="sign_in_soundcloud">ลงชื่อเข้าใช้ SoundCloud</string>
+    <string name="sign_in_with_soundcloud">ลงชื่อเข้าใช้ด้วย SoundCloud</string>
+    <string name="saved_to_soundcloud">บันทึกใน SoundCloud แล้ว</string>
+    <string name="library_sign_in_soundcloud_description">ลงชื่อเข้าใช้บัญชี SoundCloud ของคุณเพื่อดูแทร็กที่ถูกใจ เพลย์ลิสต์ การติดตาม และประวัติการฟัง</string>
+    <string name="mixes_none_soundcloud">ยังไม่มีสถานี SoundCloud ลงชื่อเข้าใช้หรือฟังต่อไปเพื่อสร้างสถานีของคุณ</string>
 </resources>

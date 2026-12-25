@@ -552,7 +552,7 @@ object AudioCache {
      */
     private fun isKeptOrigin(key: String): Boolean = runCatching {
         val origin = cache.getContentMetadata(key).get(META_ORIGIN, null as String?)
-        origin == Origin.YOUTUBE.name || origin == Origin.JIOSAAVN.name
+        origin == Origin.YOUTUBE.name || origin == Origin.JIOSAAVN.name || origin == Origin.SOUNDCLOUD.name
     }.getOrDefault(false)
 
     /**
@@ -651,7 +651,7 @@ object AudioCache {
      * while the track plays from JioSaavn or an addon, and not for read-ahead
      * of a track the queue never reached.
      */
-    enum class Origin { YOUTUBE, JIOSAAVN, OTHER }
+    enum class Origin { YOUTUBE, JIOSAAVN, SOUNDCLOUD, OTHER }
 
     /** One track in the Cached songs folder. */
     data class CachedSong(
@@ -823,6 +823,9 @@ object AudioCache {
         val host = runCatching { Uri.parse(servedUrl).host }.getOrNull()?.lowercase(Locale.ROOT).orEmpty()
         if (host.endsWith("googlevideo.com") || host.endsWith("youtube.com")) return Origin.YOUTUBE
         if (host.endsWith("saavncdn.com") || host.endsWith("jiosaavn.com")) return Origin.JIOSAAVN
+        if (host.endsWith("sndcdn.com") || host.endsWith("soundcloud.cloud") || host.endsWith("soundcloud.com")) {
+            return Origin.SOUNDCLOUD
+        }
         val upgrade = QualityUpgrade.forcedStream(uri)
         val configId = when {
             upgrade != null -> upgrade.sourceConfigId
@@ -830,7 +833,11 @@ object AudioCache {
             else -> StreamChoice.of(mediaId)?.sourceConfigId
         }
         val kind = configId?.let { SourceRegistry.config(it)?.kind }
-        return if (kind == SourceKind.JIOSAAVN) Origin.JIOSAAVN else Origin.OTHER
+        return when (kind) {
+            SourceKind.JIOSAAVN -> Origin.JIOSAAVN
+            SourceKind.SOUNDCLOUD -> Origin.SOUNDCLOUD
+            else -> Origin.OTHER
+        }
     }
 
     /** Writes what the folder shows about a track into [mutations]. */
@@ -1148,6 +1155,7 @@ object AudioCache {
         get() = when (this) {
             Origin.YOUTUBE -> SourceKind.YOUTUBE.label
             Origin.JIOSAAVN -> SourceKind.JIOSAAVN.label
+            Origin.SOUNDCLOUD -> SourceKind.SOUNDCLOUD.label
             Origin.OTHER -> "Addon"
         }
 
@@ -1207,11 +1215,21 @@ object AudioCache {
             }
 
             override fun open(dataSpec: DataSpec): Long {
-                val scheme = dataSpec.uri.scheme
-                activeDs = if (scheme == "file" || scheme == "content") {
+                val uri = dataSpec.uri
+                val scheme = uri.scheme
+                val bypassCache = scheme == "file" ||
+                    scheme == "content" ||
+                    (scheme == "bitchord" && StreamContainer.hasManifestReopenMarker(uri.toString())) ||
+                    com.music.bitchord.data.soundcloud.SoundCloudService.isExpiringMediaUrl(uri.toString())
+                activeDs = if (bypassCache) {
                     upstreamDs
                 } else {
-                    settleDirectEntry(dataSpec.uri)
+                    if (uri.authority == "source" &&
+                        uri.getQueryParameter("s") == SourceRegistry.SOUNDCLOUD_CONFIG_ID
+                    ) {
+                        discardStaleCachedPlaylist(uri)
+                    }
+                    settleDirectEntry(uri)
                     cacheDs
                 }
                 return activeDs.open(dataSpec)
@@ -1225,6 +1243,42 @@ object AudioCache {
             override fun close() {
                 activeDs.close()
             }
+        }
+    }
+
+    /**
+     * Older builds cached SoundCloud `.m3u8` playlists under `soundcloud|<id>`
+     * before rebuilding as `HlsMediaSource`. Once the signed segment URLs
+     * inside expire, replaying that entry fails forever. Drop any entry whose
+     * opening bytes are an HLS playlist so playback re-resolves cleanly.
+     */
+    private fun discardStaleCachedPlaylist(uri: Uri) {
+        if (!::cache.isInitialized) return
+        val key = keyFactory.buildCacheKey(DataSpec(uri))
+        if (cache.getCachedLength(key, 0L, 7L) < 7L) return
+        val isPlaylist = runCatching {
+            val head = ByteArray(7)
+            val reader = CacheDataSource.Factory()
+                .setCache(cache)
+                .setUpstreamDataSourceFactory(NoUpstream)
+                .setCacheKeyFactory { key }
+                .createDataSource()
+            try {
+                reader.open(DataSpec.Builder().setUri(uri).setPosition(0L).setLength(7L).build())
+                var total = 0
+                while (total < head.size) {
+                    val read = reader.read(head, total, head.size - total)
+                    if (read == C.RESULT_END_OF_INPUT) break
+                    total += read
+                }
+                total == 7 && String(head, Charsets.US_ASCII) == "#EXTM3U"
+            } finally {
+                runCatching { reader.close() }
+            }
+        }.getOrDefault(false)
+        if (isPlaylist) {
+            runCatching { cache.removeResource(key) }
+                .onSuccess { TrackLog.d(TAG, "discarded stale cached HLS playlist $key", about = mediaIdIn(uri)) }
         }
     }
 

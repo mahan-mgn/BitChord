@@ -158,6 +158,9 @@ data class Song(
     /** Legacy derived property: true if and only if [queueTier] is [QueueTier.AUTOPLAY]. */
     val fromAutoplay: Boolean get() = queueTier == QueueTier.AUTOPLAY
 
+    /** True when this row came from a 30-second snipped preview source (e.g. SoundCloud Go+ preview). */
+    val isPreview: Boolean get() = sourceQuality.equals("PREVIEW", ignoreCase = true)
+
     /** Backward-compatibility constructor for callers passing legacy [fromAutoplay]. */
     constructor(
         videoId: String,
@@ -319,7 +322,28 @@ fun String?.artworkAt(px: Int): String? {
     return when {
         isGoogleImageHost(this) -> sized.replace(PARAM_SIZE_HINT, "=s$px")
         isYouTubeThumbnailHost(this) -> upgradeYouTubeThumbnail(sized, px)
+        isSoundCloudImageHost(this) -> upgradeSoundCloudThumbnail(this, px)
         else -> sized
+    }
+}
+
+private val SNDCDN_SIZE_REGEX = Regex("-(?:mini|tiny|small|badge|large|t67x67|t200x200|t300x300)\\.(jpg|jpeg|png|webp)(\\?.*)?$", RegexOption.IGNORE_CASE)
+
+private fun isSoundCloudImageHost(url: String): Boolean {
+    val host = url.substringAfter("://", "")
+        .ifEmpty { url.substringAfter("//", "") }
+        .substringBefore('/')
+        .substringBefore(':')
+        .substringBefore('?')
+        .lowercase()
+    return host == "sndcdn.com" || host.endsWith(".sndcdn.com")
+}
+
+private fun upgradeSoundCloudThumbnail(url: String, px: Int): String {
+    if (px < 300) return url
+    val https = if (url.startsWith("http://", ignoreCase = true)) "https://" + url.substring(7) else url
+    return SNDCDN_SIZE_REGEX.replace(https) { match ->
+        "-t500x500.${match.groupValues[1]}${match.groupValues[2]}"
     }
 }
 
@@ -428,6 +452,11 @@ const val PLAYER_ART_PX = 1200
 /** Memory-cache namespace shared by the player and same-resolution widgets. */
 const val PLAYER_ART_MEMORY_CACHE_KEY_EXTRA = "bitchord_player_art_px"
 
+enum class CatalogSource {
+    YOUTUBE_MUSIC,
+    SOUNDCLOUD,
+}
+
 enum class BrowseType { ALBUM, ARTIST, PLAYLIST, OTHER }
 
 /** A queue-level origin shown above Now Playing, in the style of Spotify. */
@@ -486,6 +515,10 @@ data class ShelfItem(
      * picture the player can show. Drawn as a 16:9 card, as the web player does.
      */
     val isVideo: Boolean = false,
+    /** True when this card represents a 30-second snipped SoundCloud preview track. */
+    val isPreview: Boolean = false,
+    /** Explicit artist credit when [subtitle] holds release metadata (e.g. "Single • 2026"). */
+    val artist: String? = null,
 )
 
 /**
@@ -699,6 +732,8 @@ data class DetailPage(
      * fetched with a session; see [SubscriptionState].
      */
     val subscription: SubscriptionState? = null,
+    /** Explicit latest release card override (e.g. SoundCloud artist page). */
+    val latestRelease: ShelfItem? = null,
 )
 
 /**
@@ -781,8 +816,10 @@ data class UserPlaylist(
     val title: String,
     val subtitle: String,
     val thumbnailUrl: String?,
+    val isPublic: Boolean? = null,
 ) {
-    val browseId: String get() = "VL$playlistId"
+    val browseId: String
+        get() = if (playlistId.startsWith("bitchord:") || playlistId.startsWith("VL")) playlistId else "VL$playlistId"
 }
 
 /**

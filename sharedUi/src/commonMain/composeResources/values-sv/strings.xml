@@ -331,4 +331,12 @@
         <item quantity="one">%1$d objekt</item>
         <item quantity="other">%1$d objekt</item>
     </plurals>
+    <string name="search_soundcloud_hint">Sök på SoundCloud eller klistra in länk</string>
+    <string name="search_soundcloud_empty">Sök efter spår, spellistor och artister på SoundCloud eller klistra in en soundcloud.com-länk.</string>
+    <string name="search_soundcloud_no_results">Inget på SoundCloud matchar ”%1$s”.</string>
+    <string name="sign_in_soundcloud">Logga in på SoundCloud</string>
+    <string name="sign_in_with_soundcloud">Logga in med SoundCloud</string>
+    <string name="saved_to_soundcloud">Sparat på SoundCloud</string>
+    <string name="library_sign_in_soundcloud_description">Logga in på ditt SoundCloud-konto för att se gillade spår, spellistor, följda artister och historik.</string>
+    <string name="mixes_none_soundcloud">Inga SoundCloud-stationer än. Logga in eller fortsätt lyssna för att bygga dina stationer.</string>
 </resources>

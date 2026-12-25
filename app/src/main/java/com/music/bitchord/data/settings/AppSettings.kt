@@ -192,6 +192,13 @@ enum class SongSort {
     DATE_ADDED_DESC,
 }
 
+/** Preferred SoundCloud stream format ranking when resolving track transcodings. */
+enum class SoundCloudStreamFormat {
+    AUTO,
+    MP3,
+    OPUS,
+}
+
 /**
  * App settings, backed by SharedPreferences and exposed as flows.
  *
@@ -966,6 +973,15 @@ object AppSettings {
      */
     val resonanceThresholdPercent = MutableStateFlow(DEFAULT_RESONANCE_THRESHOLD_PERCENT)
     val spotifySpdcToken = MutableStateFlow("")
+    val soundCloudOAuthToken = MutableStateFlow("")
+    val soundCloudClientId = MutableStateFlow("")
+    val soundCloudClientIdFetchedAt = MutableStateFlow(0L)
+    val soundCloudEnabled = MutableStateFlow(true)
+    val soundCloudStreamFormat = MutableStateFlow(SoundCloudStreamFormat.AUTO)
+    val hideSoundCloudPreviews = MutableStateFlow(false)
+    val soundCloudAutoMatchPreviews = MutableStateFlow(false)
+    val soundCloudLiveComments = MutableStateFlow(true)
+    val catalogSource = MutableStateFlow(com.music.bitchord.data.model.CatalogSource.YOUTUBE_MUSIC)
 
     // ── Discord Rich Presence ───────────────────────────────────────────
 
@@ -1425,6 +1441,19 @@ object AppSettings {
             prefs.getInt(KEY_RESONANCE_THRESHOLD_PERCENT, DEFAULT_RESONANCE_THRESHOLD_PERCENT)
                 .coerceIn(MIN_RESONANCE_THRESHOLD_PERCENT, MAX_RESONANCE_THRESHOLD_PERCENT)
         spotifySpdcToken.value = secret(KEY_SPOTIFY_SPDC_TOKEN)
+        soundCloudOAuthToken.value = secret(KEY_SOUNDCLOUD_OAUTH_TOKEN)
+        soundCloudClientId.value = prefs.getString(KEY_SOUNDCLOUD_CLIENT_ID, "").orEmpty()
+        soundCloudClientIdFetchedAt.value = prefs.getLong(KEY_SOUNDCLOUD_CLIENT_ID_FETCHED_AT, 0L)
+        soundCloudEnabled.value = prefs.getBoolean(KEY_SOUNDCLOUD_ENABLED, true)
+        soundCloudStreamFormat.value = prefs.getString(KEY_SOUNDCLOUD_STREAM_FORMAT, null)
+            ?.let { saved -> SoundCloudStreamFormat.entries.firstOrNull { it.name == saved } }
+            ?: SoundCloudStreamFormat.AUTO
+        hideSoundCloudPreviews.value = prefs.getBoolean(KEY_HIDE_SOUNDCLOUD_PREVIEWS, false)
+        soundCloudAutoMatchPreviews.value = prefs.getBoolean(KEY_SOUNDCLOUD_AUTO_MATCH_PREVIEWS, false)
+        soundCloudLiveComments.value = prefs.getBoolean(KEY_SOUNDCLOUD_LIVE_COMMENTS, true)
+        catalogSource.value = prefs.getString(KEY_CATALOG_SOURCE, null)
+            ?.let { saved -> com.music.bitchord.data.model.CatalogSource.entries.firstOrNull { it.name == saved } }
+            ?: com.music.bitchord.data.model.CatalogSource.YOUTUBE_MUSIC
         replayGenres.value = prefs.getBoolean(KEY_REPLAY_GENRES, true)
         filterNonMusicAudio.value = prefs.getBoolean(KEY_FILTER_NON_MUSIC_AUDIO, true)
         localMusicSort.value = readLocalMusicSort(KEY_LOCAL_MUSIC_SORT)
@@ -2288,6 +2317,50 @@ object AppSettings {
         SpotifyToken.invalidate()
     }
 
+    fun setSoundCloudOAuthToken(value: String) {
+        soundCloudOAuthToken.value = value
+        putSecret(KEY_SOUNDCLOUD_OAUTH_TOKEN, value)
+    }
+
+    fun setSoundCloudClientId(value: String, fetchedAt: Long) {
+        soundCloudClientId.value = value
+        soundCloudClientIdFetchedAt.value = fetchedAt
+        prefs.edit()
+            .putString(KEY_SOUNDCLOUD_CLIENT_ID, value)
+            .putLong(KEY_SOUNDCLOUD_CLIENT_ID_FETCHED_AT, fetchedAt)
+            .apply()
+    }
+
+    fun setSoundCloudEnabled(value: Boolean) {
+        soundCloudEnabled.value = value
+        prefs.edit().putBoolean(KEY_SOUNDCLOUD_ENABLED, value).apply()
+    }
+
+    fun setSoundCloudStreamFormat(value: SoundCloudStreamFormat) {
+        soundCloudStreamFormat.value = value
+        prefs.edit().putString(KEY_SOUNDCLOUD_STREAM_FORMAT, value.name).apply()
+    }
+
+    fun setHideSoundCloudPreviews(value: Boolean) {
+        hideSoundCloudPreviews.value = value
+        prefs.edit().putBoolean(KEY_HIDE_SOUNDCLOUD_PREVIEWS, value).apply()
+    }
+
+    fun setSoundCloudAutoMatchPreviews(value: Boolean) {
+        soundCloudAutoMatchPreviews.value = value
+        prefs.edit().putBoolean(KEY_SOUNDCLOUD_AUTO_MATCH_PREVIEWS, value).apply()
+    }
+
+    fun setSoundCloudLiveComments(value: Boolean) {
+        soundCloudLiveComments.value = value
+        prefs.edit().putBoolean(KEY_SOUNDCLOUD_LIVE_COMMENTS, value).apply()
+    }
+
+    fun setCatalogSource(value: com.music.bitchord.data.model.CatalogSource) {
+        catalogSource.value = value
+        prefs.edit().putString(KEY_CATALOG_SOURCE, value.name).apply()
+    }
+
     fun setLastfmScrobbleEnabled(value: Boolean) {
         lastfmScrobbleEnabled.value = value
         if (!value) lastfmNowPlaying.value = false
@@ -2789,6 +2862,7 @@ object AppSettings {
         KEY_LISTENBRAINZ_TOKEN,
         KEY_RESONANCE_API_KEY,
         KEY_SPOTIFY_SPDC_TOKEN,
+        KEY_SOUNDCLOUD_OAUTH_TOKEN,
         KEY_PROXY_PASSWORD,
     )
 
@@ -2995,6 +3069,15 @@ object AppSettings {
     private const val KEY_RESONANCE_PRIMARY_ARTIST_ONLY = "resonance_primary_artist_only"
     private const val KEY_RESONANCE_THRESHOLD_PERCENT = "resonance_threshold_percent"
     private const val KEY_SPOTIFY_SPDC_TOKEN = "spotify_spdc_token"
+    private const val KEY_SOUNDCLOUD_OAUTH_TOKEN = "soundcloud_oauth_token"
+    private const val KEY_SOUNDCLOUD_CLIENT_ID = "soundcloud_client_id"
+    private const val KEY_SOUNDCLOUD_CLIENT_ID_FETCHED_AT = "soundcloud_client_id_fetched_at"
+    private const val KEY_SOUNDCLOUD_ENABLED = "soundcloud_enabled"
+    private const val KEY_SOUNDCLOUD_STREAM_FORMAT = "soundcloud_stream_format"
+    private const val KEY_HIDE_SOUNDCLOUD_PREVIEWS = "soundcloud_hide_previews"
+    private const val KEY_SOUNDCLOUD_AUTO_MATCH_PREVIEWS = "soundcloud_auto_match_previews"
+    private const val KEY_SOUNDCLOUD_LIVE_COMMENTS = "soundcloud_live_comments"
+    private const val KEY_CATALOG_SOURCE = "catalog_source"
 
     private const val KEY_DISCORD_USERNAME = "discord_username"
     private const val KEY_DISCORD_NAME = "discord_name"

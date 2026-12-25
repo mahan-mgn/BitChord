@@ -212,15 +212,8 @@ internal fun MeshGradientBackground(
             ) else Modifier.drawBehind {
                 drawRect(ambientColor(held.base, target?.base, mix.ease()))
             })
-            .blur(blurRadius),
+            .then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier),
     ) {
-        val anchors = listOf(
-            Offset(0.20f, 0.25f),
-            Offset(0.80f, 0.20f),
-            Offset(0.75f, 0.80f),
-            Offset(0.25f, 0.75f),
-        )
-        val speeds = listOf(1f, -0.7f, 0.85f, -1.15f)
         val drift = phase.value
 
         val e = mix?.ease() ?: 0f
@@ -228,22 +221,22 @@ internal fun MeshGradientBackground(
         if (held == null && trackKey != null) {
             lastDrawn.colors = LegacyAmbientColors(slots, if (directStill) tuned.first().dimmed() else baseColor.value)
         }
+        val radius = size.maxDimension * 0.62f
         slots.forEachIndexed { index, slot ->
             val color = ambientColor(slot, target?.slots?.get(index), e)
-            val anchor = anchors[index]
+            val anchor = MeshAnchors[index]
+            val speed = MeshSpeeds[index]
             val center = Offset(
-                x = (anchor.x + 0.16f * cos(drift * speeds[index] + index * 1.7f)) * size.width,
-                y = (anchor.y + 0.16f * sin(drift * speeds[index] * 0.9f + index * 2.3f)) * size.height,
+                x = (anchor.x + 0.16f * cos(drift * speed + index * 1.7f)) * size.width,
+                y = (anchor.y + 0.16f * sin(drift * speed * 0.9f + index * 2.3f)) * size.height,
             )
-            val radius = size.maxDimension * 0.62f
             drawCircle(
                 // Along smootherstep rather than a straight falloff: a straight one
                 // stops dead at the rim, and that corner showed as a ring where each
                 // blob ended, even through the blur.
                 brush = Brush.radialGradient(
-                    colorStops = Array(FADE_CURVE_STOPS + 1) { i ->
-                        val t = i / FADE_CURVE_STOPS.toFloat()
-                        t to color.copy(alpha = BLOB_ALPHA * (1f - smootherStep(t)))
+                    colorStops = Array(MeshFadeStopPositions.size) { i ->
+                        MeshFadeStopPositions[i] to color.copy(alpha = MeshFadeAlphas[i])
                     },
                     center = center,
                     radius = radius,
@@ -254,16 +247,29 @@ internal fun MeshGradientBackground(
         }
 
         // Gentle scrim so white text stays legible over bright art.
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.Black.copy(alpha = 0.10f),
-                    Color.Black.copy(alpha = 0.38f),
-                ),
-            ),
-        )
+        drawRect(brush = MeshScrimBrush)
     }
 }
+
+private val MeshAnchors = listOf(
+    Offset(0.20f, 0.25f),
+    Offset(0.80f, 0.20f),
+    Offset(0.75f, 0.80f),
+    Offset(0.25f, 0.75f),
+)
+private val MeshSpeeds = floatArrayOf(1f, -0.7f, 0.85f, -1.15f)
+private val MeshFadeStopPositions = FloatArray(FADE_CURVE_STOPS + 1) { i ->
+    i / FADE_CURVE_STOPS.toFloat()
+}
+private val MeshFadeAlphas = FloatArray(FADE_CURVE_STOPS + 1) { i ->
+    BLOB_ALPHA * (1f - smootherStep(MeshFadeStopPositions[i]))
+}
+private val MeshScrimBrush = Brush.verticalGradient(
+    colors = listOf(
+        Color.Black.copy(alpha = 0.10f),
+        Color.Black.copy(alpha = 0.38f),
+    ),
+)
 
 private class LastLegacyAmbientColors(var colors: LegacyAmbientColors? = null)
 private class LegacyAmbientColors(val slots: List<Color>, val base: Color)

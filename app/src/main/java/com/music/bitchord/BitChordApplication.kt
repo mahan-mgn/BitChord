@@ -71,6 +71,9 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // The player is drawn by the shared UI module; this is what it reads
         // underneath — settings, the Canvas decoder, outputs, the party.
         AndroidStreamHooks.installEarly()
+        com.music.bitchord.data.SongInfoRepository.externalInfoLoader = { song ->
+            com.music.bitchord.data.soundcloud.SoundCloudRepository.songInfoFor(song)
+        }
         PlayerPlatform.install(AndroidPlayerHost(this))
         com.music.bitchord.ui.screens.SpeedDialSetting.enabled = AppSettings.homeSpeedDial
         com.music.bitchord.ui.AppUi.install(com.music.bitchord.ui.AndroidAppUiHost)
@@ -212,6 +215,10 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // suspend call chain that reaches it (a track's canvas lookup) has
         // one to hand — see SpotifyToken's doc for why.
         SpotifyToken.init(this)
+        com.music.bitchord.auth.SoundCloudToken.init(this)
+        com.music.bitchord.data.soundcloud.SoundCloudService.tokenRefresher = { failedToken ->
+            com.music.bitchord.auth.SoundCloudToken.refresh(failedToken)
+        }
         // A sideloaded update is just a new APK over the old one, so app data —
         // including whatever the old build left in the image cache — survives
         // it untouched. Wipe that on the first launch of a higher versionCode so

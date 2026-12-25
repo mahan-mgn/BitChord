@@ -195,6 +195,9 @@
     <string name="search_addons_hint">Search your addons</string>
     <string name="search_addons_empty">Search every enabled addon at once. Tracks play straight from the addon.</string>
     <string name="search_addons_no_results">No addon has “%1$s”.</string>
+    <string name="search_soundcloud_hint">Search SoundCloud or paste link</string>
+    <string name="search_soundcloud_empty">Search tracks, playlists and artists on SoundCloud, or paste a soundcloud.com link.</string>
+    <string name="search_soundcloud_no_results">Nothing on SoundCloud matches “%1$s”.</string>
     <string name="search_library_no_results">Nothing in Local Music matches “%1$s”.</string>
     <string name="selected">Selected</string>
     <string name="share">Share</string>
@@ -334,4 +337,11 @@
         <item quantity="one">%1$d item</item>
         <item quantity="other">%1$d items</item>
     </plurals>
+    <string name="catalog_youtube_music" translatable="false">YouTube Music</string>
+    <string name="catalog_soundcloud" translatable="false">SoundCloud</string>
+    <string name="sign_in_soundcloud">Sign in to SoundCloud</string>
+    <string name="sign_in_with_soundcloud">Sign in with SoundCloud</string>
+    <string name="saved_to_soundcloud">Saved to SoundCloud</string>
+    <string name="library_sign_in_soundcloud_description">Sign in to your SoundCloud account to see your liked tracks, playlists, following, and listening history.</string>
+    <string name="mixes_none_soundcloud">No SoundCloud stations yet. Sign in or keep listening to build your stations.</string>
 </resources>

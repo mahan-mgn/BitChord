@@ -66,6 +66,19 @@ interface PlayerHost {
      */
     suspend fun bestPartMs(song: Song): Long? = null
 
+    /** Normalized 0..1 waveform amplitude bars when the track source exposes one (e.g. SoundCloud). */
+    suspend fun trackWaveform(song: Song): List<Float> = emptyList()
+
+    /** Timed listener comments when the track source supports them (e.g. SoundCloud). */
+    suspend fun trackComments(song: Song): List<TimedCommentUi> = emptyList()
+
+    /** Whether posting timed comments is currently available (e.g. signed into SoundCloud). */
+    val canPostComments: Boolean get() = false
+
+    /** Posts a timed comment on the track when supported by the source. */
+    suspend fun postTrackComment(song: Song, body: String, timestampMs: Long?): Result<TimedCommentUi> =
+        Result.failure(UnsupportedOperationException("Posting comments is not supported"))
+
     /** The looping clip over the cover, decoded however this platform decodes video. */
     @Composable
     fun CanvasVideo(spec: CanvasVideoSpec, modifier: Modifier)
@@ -202,6 +215,15 @@ private val DefaultVideoAspect = MutableStateFlow(16f / 9f)
 
 private val NoVideoQuality = MutableStateFlow(MusicVideoQualityUi())
 
+data class TimedCommentUi(
+    val id: String,
+    val body: String,
+    val author: String,
+    val authorAvatarUrl: String?,
+    val timestampMs: Long?,
+    val createdAt: String? = null,
+)
+
 /** What the video quality box draws — the web player's VideoQuality, by the same rules. */
 data class MusicVideoQualityUi(
     /** Every height the loaded video offers, largest first. */
@@ -322,6 +344,8 @@ interface PlayerSettingsSource {
     val showNerdStats: StateFlow<Boolean>
     /** Whether the "Best Part" button is offered on the artwork. */
     val showBestPart: StateFlow<Boolean>
+    /** Whether live timed comments float on the player as playback passes them. */
+    val soundCloudLiveComments: StateFlow<Boolean> get() = defaultSoundCloudLiveComments
     /** Whether the output / Listen Together pill sits under the transport. */
     val showListenTogetherButton: StateFlow<Boolean>
     val smartAnalysis: StateFlow<SmartAnalysis>
@@ -376,6 +400,7 @@ internal val PlayerSettings: PlayerSettingsSource
     get() = PlayerPlatform.host.settings
 
 private val defaultAutoMixArtwork: StateFlow<AutoMixArtworkPreferences> = MutableStateFlow(AutoMixArtworkPreferences())
+private val defaultSoundCloudLiveComments: StateFlow<Boolean> = MutableStateFlow(true)
 
 /** The lyric offset sheet's range, in milliseconds either way. */
 const val MIN_LYRICS_OFFSET_MS = -5_000

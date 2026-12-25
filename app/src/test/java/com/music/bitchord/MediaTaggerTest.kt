@@ -1,6 +1,8 @@
 package com.music.bitchord
 
+import com.music.bitchord.data.model.artworkAt
 import com.music.bitchord.download.FlacTagger
+import com.music.bitchord.download.Mp3Tagger
 import com.music.bitchord.download.Mp4Tagger
 import com.music.bitchord.download.WebmTagger
 import org.junit.Assert.assertArrayEquals
@@ -447,6 +449,51 @@ class MediaTaggerTest {
         assertEquals(listOf(TYPE_STREAMINFO, TYPE_VORBIS_COMMENT), blocks.map { it.first })
         assertArrayEquals(frames, tagged.copyOfRange(framesAt, tagged.size))
         assertTrue(tagged.indexOfBytes("LYRICS=$LRC".toByteArray(Charsets.UTF_8)) >= 0)
+    }
+
+    @Test
+    fun `mp3 tagging replaces existing id3 header, writes frames and cover, and upgrades sndcdn artwork`() {
+        val staleTag = "ID3".toByteArray(Charsets.US_ASCII) + byteArrayOf(3, 0, 0, 0, 0, 0, 4) + ByteArray(4)
+        val mp3Frames = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x00, 0x11, 0x22, 0x33)
+        val raw = staleTag + mp3Frames
+        val cover = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3)
+
+        val tagged = Mp3Tagger.tag(
+            bytes = raw,
+            title = "SC Song",
+            artist = "SC Artist",
+            album = "SC Set",
+            lyrics = LRC,
+            cover = cover,
+            coverIsPng = false,
+            genre = "Electronic",
+        )
+
+        assertEquals("ID3", String(tagged, 0, 3, Charsets.US_ASCII))
+        assertEquals(3, tagged[3].toInt())
+        val tagSize = ((tagged[6].toInt() and 0x7F) shl 21) or
+            ((tagged[7].toInt() and 0x7F) shl 14) or
+            ((tagged[8].toInt() and 0x7F) shl 7) or
+            (tagged[9].toInt() and 0x7F)
+        assertArrayEquals(mp3Frames, tagged.copyOfRange(10 + tagSize, tagged.size))
+
+        val frameIds = mutableListOf<String>()
+        var pos = 10
+        val end = 10 + tagSize
+        while (pos + 10 <= end) {
+            val id = String(tagged, pos, 4, Charsets.US_ASCII)
+            val len = readU32(tagged, pos + 4).toInt()
+            frameIds += id
+            pos += 10 + len
+        }
+        assertEquals(listOf("TIT2", "TPE1", "TPE2", "TALB", "TCON", "USLT", "APIC"), frameIds)
+        assertEquals(
+            "https://i1.sndcdn.com/artworks-xyz-t500x500.jpg",
+            "https://i1.sndcdn.com/artworks-xyz-large.jpg".artworkAt(1200),
+        )
+
+        val notMp3 = ByteArray(16) { 0x01 }
+        assertSame(notMp3, Mp3Tagger.tag(notMp3, "T", "A", null, null, null, false))
     }
 
     private companion object {

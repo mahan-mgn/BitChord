@@ -90,9 +90,11 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -382,6 +384,31 @@ private val GAP_ROW_SPACING = 16.dp
  */
 private val LINE_FALLOFF_ALPHA = floatArrayOf(1f, 0.8f, 0.7f, 0.58f, 0.46f)
 private val LINE_FALLOFF_BLUR = arrayOf(0.dp, 1.dp, 1.dp, 1.7.dp, 2.4.dp)
+
+/**
+ * Caches a [BlurEffect] quantized to 0.5px steps so animating a lyric row's
+ * focus blur inside `graphicsLayer` avoids recomposing the row and avoids
+ * allocating a new RenderEffect on sub-pixel animation steps.
+ */
+private class LyricBlurCache {
+    private var lastHalfPx = 0
+    private var cached: BlurEffect? = null
+
+    fun get(radiusPx: Float): BlurEffect? {
+        val halfPx = (radiusPx * 2f).toInt().coerceAtLeast(0)
+        if (halfPx == 0) {
+            lastHalfPx = 0
+            cached = null
+            return null
+        }
+        if (halfPx != lastHalfPx || cached == null) {
+            val r = halfPx * 0.5f
+            lastHalfPx = halfPx
+            cached = BlurEffect(r, r, TileMode.Decal)
+        }
+        return cached
+    }
+}
 
 /**
  * The same falloff for a phone, where the sung line is read from the top and
@@ -955,7 +982,7 @@ private fun SweptLyricLine(
                 maxLines = maxLines,
                 overflow = overflow,
                 modifier = glowAlphaLayer
-                    .blur(glowRadius, BlurredEdgeTreatment.Unbounded)
+                    .then(if (glowRadius > 0.dp) Modifier.blur(glowRadius, BlurredEdgeTreatment.Unbounded) else Modifier)
                     .then(room)
                     // Each letter is masked to its own brightness with DstIn,
                     // which needs a layer of its own to erase into — against the
@@ -2154,7 +2181,9 @@ internal fun LyricsPanel(
             // the same floor rather than fading to nothing.
             val falloff = if (centerFocus) LINE_FALLOFF_ALPHA else LINE_FALLOFF_ALPHA_PHONE
             val step = distance.coerceAtMost(falloff.lastIndex)
-            val blur by animateDpAsState(
+            // Read inside graphicsLayer rather than composition so a handover
+            // never recomposes every visible lyric row on every frame.
+            val blurState = animateDpAsState(
                 targetValue = when {
                     !isSynced || reduceDynamicBlur || !lyricsBlur || browsing || isActive -> 0.dp
                     else -> LINE_FALLOFF_BLUR[step.coerceAtMost(LINE_FALLOFF_BLUR.lastIndex)]
@@ -2162,7 +2191,8 @@ internal fun LyricsPanel(
                 animationSpec = tween(LYRIC_SETTLE_MS, easing = LYRIC_EASING),
                 label = "lyricBlur",
             )
-            val lineAlpha by animateFloatAsState(
+            val blurCache = remember { LyricBlurCache() }
+            val lineAlphaState = animateFloatAsState(
                 targetValue = when {
                     !isSynced -> 0.95f
                     isActive -> 1f
@@ -2214,7 +2244,6 @@ internal fun LyricsPanel(
                 ) {
                 Box(
                     modifier = Modifier
-                        .blur(blur, BlurredEdgeTreatment.Unbounded)
                         .clip(RoundedCornerShape(10.dp))
                         // A gap is nothing to pick, so it only ever seeks — and
                         // not even that while a pick is open, where a stray tap
@@ -2232,7 +2261,8 @@ internal fun LyricsPanel(
                             scaleX = grow
                             scaleY = grow
                             transformOrigin = TransformOrigin(0f, 0.5f)
-                            alpha = lineAlpha * swell
+                            alpha = lineAlphaState.value * swell
+                            renderEffect = blurCache.get(blurState.value.toPx())
                         }
                         .drawBehind {
                             // Read here rather than in composition: the fill
@@ -2295,7 +2325,7 @@ internal fun LyricsPanel(
                     STAGGER_FRACTION * run.durationMs
                 val interaction = remember { MutableInteractionSource() }
                 val pressed by interaction.collectIsPressedAsState()
-                val scale by animateFloatAsState(
+                val scaleState = animateFloatAsState(
                     targetValue = when {
                         pressed -> PRESSED_SCALE
                         isActive -> 1f
@@ -2328,10 +2358,12 @@ internal fun LyricsPanel(
                         end = if (duet && !alignEnd) DUET_LANE else 0.dp,
                     )
                     .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
+                        val s = scaleState.value
+                        scaleX = s
+                        scaleY = s
                         transformOrigin = TransformOrigin(if (alignEnd) 1f else 0f, 0.5f)
-                        alpha = lineAlpha
+                        alpha = lineAlphaState.value
+                        renderEffect = blurCache.get(blurState.value.toPx())
                         // Held back against the list's own movement: the list
                         // has already taken this row part of the way, so giving
                         // back what it has not earned yet is what leaves it
@@ -2356,7 +2388,6 @@ internal fun LyricsPanel(
                                 )
                         }
                     }
-                    .blur(blur, BlurredEdgeTreatment.Unbounded)
                     .clip(RoundedCornerShape(10.dp))
                     // The chosen lines are marked on the row itself rather
                     // than with a mark beside it: a lane down the side would

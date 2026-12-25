@@ -331,4 +331,12 @@
         <item quantity="one">%1$d مورد</item>
         <item quantity="other">%1$d مورد</item>
     </plurals>
+    <string name="search_soundcloud_hint">جستجو در SoundCloud یا چسباندن لینک</string>
+    <string name="search_soundcloud_empty">قطعه‌ها، لیست‌های پخش و هنرمندان را در SoundCloud جستجو کنید یا یک لینک soundcloud.com بچسبانید.</string>
+    <string name="search_soundcloud_no_results">هیچ موردی در SoundCloud با «%1$s» مطابقت ندارد.</string>
+    <string name="sign_in_soundcloud">ورود به SoundCloud</string>
+    <string name="sign_in_with_soundcloud">ورود با SoundCloud</string>
+    <string name="saved_to_soundcloud">ذخیره در SoundCloud</string>
+    <string name="library_sign_in_soundcloud_description">برای مشاهدهٔ قطعه‌های پسندیده‌شده، لیست‌های پخش، دنبال‌شده‌ها و تاریخچهٔ پخش وارد حساب SoundCloud شوید.</string>
+    <string name="mixes_none_soundcloud">هنوز ایستگاه SoundCloudی نیست. وارد شوید یا به گوش دادن ادامه دهید تا ساخته شوند.</string>
 </resources>

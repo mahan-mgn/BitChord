@@ -2,9 +2,11 @@ package com.music.bitchord.data.innertube
 
 import com.music.bitchord.data.TrackLog
 import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.data.soundcloud.SoundCloudService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -59,6 +61,8 @@ object PlaybackTracker {
 
     private const val OPEN_RETRY_DELAY_MS = 2_000L
 
+    private const val SC_MIN_PLAY_MS = 1_000L
+
     /**
      * A videoId, as opposed to anything else that can be a media id.
      *
@@ -95,6 +99,9 @@ object PlaybackTracker {
      */
     val registeredPlays: StateFlow<Int> = _registeredPlays.asStateFlow()
 
+    private val _registeredSoundCloudPlays = MutableStateFlow(0)
+    val registeredSoundCloudPlays: StateFlow<Int> = _registeredSoundCloudPlays.asStateFlow()
+
     /** Guards session hand-over: starting a track must not race its own pings. */
     private val lock = Mutex()
 
@@ -105,12 +112,25 @@ object PlaybackTracker {
     @Volatile
     private var opening: String? = null
 
+    @Volatile
+    private var scSessionVideoId: String? = null
+
+    @Volatile
+    private var scOpeningVideoId: String? = null
+
+    @Volatile
+    private var scPendingJob: Job? = null
+
     /**
      * Call when [videoId] becomes audible — both on play/resume and when the
      * queue moves on. A no-op while the same track is already being tracked, so
      * a pause/resume does not register a second play.
      */
-    fun onPlaying(videoId: String) {
+    fun onPlaying(videoId: String, contextSourceId: String? = null) {
+        if (SoundCloudService.isSoundCloudTrack(videoId)) {
+            onSoundCloudPlaying(videoId, contextSourceId)
+            return
+        }
         if (!VIDEO_ID.matches(videoId)) return
         if (Innertube.cookie == null) return
         // A downloaded track plays perfectly well with the radio off — the
@@ -133,6 +153,63 @@ object PlaybackTracker {
         }
     }
 
+    private fun onSoundCloudPlaying(videoId: String, contextSourceId: String?) {
+        val trackId = SoundCloudService.extractTrackId(videoId) ?: return
+        if (AppSettings.soundCloudOAuthToken.value.trim().isEmpty()) return
+        if (AppSettings.meteredConnection.value == null) return
+        if (scSessionVideoId == videoId || scOpeningVideoId == videoId) return
+        scPendingJob?.cancel()
+        scOpeningVideoId = videoId
+        val contextUrn = SoundCloudService.contextUrnForSource(contextSourceId)
+        scPendingJob = scope.launch(TrackLog.about(videoId)) {
+            try {
+                delay(SC_MIN_PLAY_MS)
+                if (scOpeningVideoId != videoId) return@launch
+                repeat(OPEN_ATTEMPTS) { attempt ->
+                    if (scOpeningVideoId != videoId) return@launch
+                    val recorded = try {
+                        SoundCloudService.recordPlay(trackId, contextUrn)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        TrackLog.w(
+                            TAG,
+                            "SoundCloud history failed for $trackId " +
+                                "(attempt ${attempt + 1}/$OPEN_ATTEMPTS): ${e.message}",
+                        )
+                        false
+                    }
+                    if (recorded) {
+                        scSessionVideoId = videoId
+                        _registeredSoundCloudPlays.value++
+                        TrackLog.d(TAG, "SoundCloud history entry created for $trackId")
+                        return@launch
+                    }
+                    if (AppSettings.soundCloudOAuthToken.value.trim().isEmpty()) return@launch
+                    if (attempt < OPEN_ATTEMPTS - 1) delay(OPEN_RETRY_DELAY_MS)
+                }
+            } finally {
+                if (scOpeningVideoId == videoId) scOpeningVideoId = null
+            }
+        }
+    }
+
+    /** Cancels a pending SoundCloud play threshold if paused before 1 second. */
+    fun onPaused() {
+        if (scOpeningVideoId != null && scSessionVideoId != scOpeningVideoId) {
+            scPendingJob?.cancel()
+            scPendingJob = null
+            scOpeningVideoId = null
+        }
+    }
+
+    private fun clearSoundCloud() {
+        scPendingJob?.cancel()
+        scPendingJob = null
+        scOpeningVideoId = null
+        scSessionVideoId = null
+    }
+
     /**
      * The playing track became its other video/audio version mid-play. It is
      * the same listen, so the session already open (or opening) carries over
@@ -149,6 +226,7 @@ object PlaybackTracker {
      * two-minute mark is reported as two minutes rather than lost.
      */
     fun onTrackChanged(positionSeconds: Long) {
+        clearSoundCloud()
         val closing = session ?: return
         session = null
         scope.launch(TrackLog.about(closing.videoId)) {
@@ -198,6 +276,7 @@ object PlaybackTracker {
      * is a teardown that is about to cancel everything in sight.
      */
     fun onPlaybackFinished(positionSeconds: Long) {
+        clearSoundCloud()
         val closing = session ?: return
         session = null
         scope.launch(TrackLog.about(closing.videoId)) {

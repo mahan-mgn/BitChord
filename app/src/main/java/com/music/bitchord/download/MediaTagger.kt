@@ -8,6 +8,7 @@ import com.music.bitchord.data.DebugLog as Log
 import com.music.bitchord.data.Http
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.artworkAt
+import com.music.bitchord.data.soundcloud.SoundCloudService
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.ByteArrayOutputStream
@@ -66,7 +67,7 @@ object MediaTagger {
      * a half-written one: a WAV's metadata lives in RIFF chunks that a good
      * number of players ignore outright.
      */
-    private val TAGGABLE = setOf("m4a", "webm", "flac")
+    private val TAGGABLE = setOf("m4a", "webm", "flac", "mp3")
 
     /**
      * Whether a file of [extension] gets tags at all.
@@ -248,11 +249,14 @@ object MediaTagger {
         // each tagger so all three agree on which string goes where.
         val plain = lyrics?.plain
         val words = lyrics?.enhanced
+        val scTrack = SoundCloudService.extractTrackId(track.videoId)
+            ?.let { SoundCloudService.cachedTrack(it) }
+        val tagArtist = scTrack?.artist?.takeIf { it.isNotBlank() } ?: track.artist
 
         // FLAC is the format worth not doing in memory, and the only one that
         // can be done any other way — see [tagFlacStreaming].
         if (extension == "flac" &&
-            tagFlacStreaming(context, uri, track, plain, words, artwork)
+            tagFlacStreaming(context, uri, track, tagArtist, plain, words, artwork)
         ) {
             return
         }
@@ -266,7 +270,7 @@ object MediaTagger {
                 "m4a" -> Mp4Tagger.tag(
                     Mp4Sidx.ensure(original),
                     track.title,
-                    track.artist,
+                    tagArtist,
                     track.albumName,
                     plain,
                     artwork?.bytes,
@@ -276,17 +280,34 @@ object MediaTagger {
                 "flac" -> FlacTagger.tag(
                     original,
                     track.title,
-                    track.artist,
+                    tagArtist,
                     track.albumName,
                     plain,
                     artwork?.bytes,
                     artwork?.mime ?: "image/jpeg",
                     wordLyrics = words,
                 )
+                "mp3" -> {
+                    Mp3Tagger.tag(
+                        original,
+                        track.title,
+                        tagArtist,
+                        track.albumName,
+                        plain,
+                        artwork?.bytes,
+                        coverIsPng = artwork?.mime == "image/png",
+                        genre = scTrack?.genre,
+                        year = scTrack?.createdAt?.take(4),
+                        bpm = scTrack?.bpm,
+                        label = scTrack?.labelName,
+                        comment = scTrack?.description?.take(1000),
+                        sourceUrl = scTrack?.permalinkUrl,
+                    )
+                }
                 else -> WebmTagger.tag(
                     original,
                     track.title,
-                    track.artist,
+                    tagArtist,
                     track.albumName,
                     plain,
                     artwork?.bytes,
@@ -342,6 +363,7 @@ object MediaTagger {
         context: Context,
         uri: Uri,
         track: Song,
+        artist: String,
         lyrics: String?,
         wordLyrics: String?,
         artwork: Artwork?,
@@ -354,7 +376,7 @@ object MediaTagger {
         val rewrite = FlacTagger.header(
             head,
             track.title,
-            track.artist,
+            artist,
             track.albumName,
             lyrics,
             artwork?.bytes,

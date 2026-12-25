@@ -2,6 +2,8 @@ package com.music.bitchord.ui.screens
 
 import com.music.bitchord.ui.components.trackArtSize
 import android.os.Build
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import com.music.bitchord.R
 
 import androidx.compose.animation.AnimatedContent
@@ -60,21 +62,32 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import com.music.bitchord.data.soundcloud.SoundCloudRepository
+import com.music.bitchord.data.soundcloud.SoundCloudService
+import kotlinx.coroutines.launch
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -132,6 +145,8 @@ import com.music.bitchord.data.matchesSearch
 import com.music.bitchord.data.sortedForLibrary
 import com.music.bitchord.data.useTrackTags
 import com.music.bitchord.ui.components.CoverPlaceholder
+import com.music.bitchord.data.soundcloud.SOUNDCLOUD_ARTIST_PREFIX
+import com.music.bitchord.data.soundcloud.SOUNDCLOUD_PLAYLIST_PREFIX
 import com.music.bitchord.data.canvas.AppleArtistArt
 import com.music.bitchord.data.DebugLog as Log
 import com.music.bitchord.data.canvas.AppleArtistArtRepository
@@ -152,6 +167,7 @@ import com.music.bitchord.data.model.HEADER_ART_PX
 import com.music.bitchord.data.model.ROW_ART_PX
 import com.music.bitchord.data.model.HomeShelf
 import com.music.bitchord.data.model.ShelfItem
+import com.music.bitchord.data.model.ShelfLayout
 import com.music.bitchord.data.settings.SongSort
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.SubscriptionState
@@ -370,6 +386,8 @@ fun DetailScreen(
      * [ArtworkPalette] so it reads as this page rather than a sheet over it.
      */
     reorder: (@Composable (ArtworkPalette) -> Unit)? = null,
+    loadingMore: Boolean = false,
+    onLoadMore: (() -> Unit)? = null,
 ) {
     val rawSongs = (page.songs as? UiState.Success)?.data.orEmpty()
     // A folder keeps its own sort — the one its top bar menu sets — rather
@@ -388,21 +406,24 @@ fun DetailScreen(
         rawSongs.withIndex().associate { (i, s) -> s.videoId to ((if (byTag) s.trackNumber else null) ?: (i + 1)) }
     }
     val isArtist = page.type == BrowseType.ARTIST
+    val isSoundCloudArtist = page.browseId.startsWith(SOUNDCLOUD_ARTIST_PREFIX)
+    val useAppleArtistArt = isArtist && !isSoundCloudArtist
     val disableArtistVideo by AppSettings.disableArtistVideo.collectAsStateWithLifecycle()
     // Whether the top release card's album is already saved isn't on the shelf
     // item; it is read off the album once, as soon as the card is known.
-    val topReleaseId = if (isArtist) page.sections.topRelease()?.browseId else null
+    val topReleaseId = if (isArtist) (page.latestRelease ?: page.sections.topRelease())?.browseId else null
     LaunchedEffect(topReleaseId) { topReleaseId?.let { onLoadReleaseLibrary?.invoke(it) } }
     // Apple Music's hero photo and title logo for this artist, found by name and
     // confirmed by a shared title in both catalogues — so it waits for the
     // page's songs. Null until (and unless) it arrives; the YouTube header
-    // stands in meanwhile.
+    // stands in meanwhile. YouTube Music artists only — SoundCloud artists keep
+    // their own SoundCloud profile image.
     var appleArt by remember(page.browseId) {
-        mutableStateOf(if (isArtist) AppleArtistArtRepository.cached(page.browseId) else null)
+        mutableStateOf(if (useAppleArtistArt) AppleArtistArtRepository.cached(page.browseId) else null)
     }
     val songsLoading = page.songs is UiState.Loading
-    LaunchedEffect(page.browseId, page.title, songsLoading) {
-        if (isArtist && !songsLoading) {
+    LaunchedEffect(page.browseId, page.title, songsLoading, useAppleArtistArt) {
+        if (useAppleArtistArt && !songsLoading) {
             appleArt = AppleArtistArtRepository.artFor(page.browseId, page.title) { page.appleCatalogue() } ?: appleArt
         }
     }
@@ -455,6 +476,12 @@ fun DetailScreen(
     // would throw the keyboard back up each time it scrolled into view.
     var focusSearch by remember(page.browseId) { mutableStateOf(false) }
     val closeSearch = { onSearchingChange(false) }
+    val scToken by AppSettings.soundCloudOAuthToken.collectAsStateWithLifecycle()
+    val scSignedIn = scToken.isNotBlank()
+    val scLikedIds by SoundCloudRepository.likedTrackIds.collectAsStateWithLifecycle()
+    val scRepostedIds by SoundCloudRepository.repostedTrackIds.collectAsStateWithLifecycle()
+    val scScope = rememberCoroutineScope()
+    val scContext = LocalContext.current
     // Back closes the search first — this handler is registered after the one
     // that pops the page, so it is the one that answers while it's enabled.
     BackHandler(enabled = searching) { closeSearch() }
@@ -643,18 +670,46 @@ fun DetailScreen(
                 }
             }
 
-            // The first release on the shelves below, pulled out as a card of its own.
-            val topRelease = if (isArtist) page.sections.topRelease() else null
+            // The newest release, pulled out as a card of its own.
+            val topRelease = if (isArtist) page.latestRelease ?: page.sections.topRelease() else null
             if (topRelease != null) {
                 item(key = "top-release") {
+                    val topReleaseBrowseId = topRelease.browseId
+                    val topReleaseScTrackId = if (isSoundCloudArtist && topReleaseBrowseId == null && scSignedIn) {
+                        SoundCloudService.extractTrackId(topRelease.videoId)
+                    } else null
+                    val canToggleBrowseRelease = when {
+                        topReleaseBrowseId == null -> false
+                        topReleaseBrowseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX) -> {
+                            scSignedIn && onToggleReleaseLibrary != null
+                        }
+                        else -> onToggleReleaseLibrary != null
+                    }
                     TopReleaseCard(
                         item = topRelease,
                         palette = palette,
                         onClick = { onSectionItemClick(topRelease) },
                         onLongPress = onSectionItemLongPress?.let { { it(topRelease) } },
-                        saved = topRelease.browseId?.let { releaseLibrary[it]?.saved },
-                        onToggleSaved = onToggleReleaseLibrary?.let { toggle ->
-                            topRelease.browseId?.let { id -> { toggle(id) } }
+                        saved = when {
+                            canToggleBrowseRelease && topReleaseBrowseId != null -> releaseLibrary[topReleaseBrowseId]?.saved
+                            topReleaseScTrackId != null -> topReleaseScTrackId in scLikedIds
+                            else -> null
+                        },
+                        onToggleSaved = when {
+                            canToggleBrowseRelease && topReleaseBrowseId != null -> {
+                                onToggleReleaseLibrary?.let { toggle -> { toggle(topReleaseBrowseId) } }
+                            }
+                            topReleaseScTrackId != null -> {
+                                {
+                                    scScope.launch {
+                                        SoundCloudRepository.setTrackLike(
+                                            topReleaseScTrackId,
+                                            topReleaseScTrackId !in scLikedIds,
+                                        )
+                                    }
+                                }
+                            }
+                            else -> null
                         },
                     )
                 }
@@ -733,41 +788,48 @@ fun DetailScreen(
                     )
                 } else if (isArtist) {
                     // An artist's full song list would bury the album shelves, so
-                    // it pages sideways four at a time and stops at twenty.
-                    item {
-                        val top = state.data.take(MAX_ARTIST_SONGS)
-                        val isCurrentRow = playingRowMatcher(top, currentSong)
-                        SectionHeading(
-                            title = stringResource(R.string.top_songs),
-                            palette = palette,
-                            horizontalPadding = ARTIST_CONTENT_GUTTER,
-                        )
-                        BoxWithConstraints {
-                            val columnWidth = trackColumnWidth(maxWidth)
-                            val topSongsState = rememberLazyListState()
-                            LazyRow(
-                                state = topSongsState,
-                                contentPadding = PaddingValues(horizontal = ARTIST_CONTENT_GUTTER),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                flingBehavior = rememberSnapFlingBehavior(lazyListState = topSongsState),
-                            ) {
-                                items(top.chunked(SONGS_PER_COLUMN)) { column ->
-                                    Column(Modifier.width(columnWidth)) {
-                                        column.forEach { song ->
-                                            CompactSongRow(
-                                                song = song,
-                                                palette = palette,
-                                                onClick = { onSongClick(top, top.indexOf(song)) },
-                                                onLongPress = { onSongLongPress(song) },
-                                                downloadedTint = downloadedTint,
-                                                isCurrent = isCurrentRow(song),
-                                                isPlaying = isCurrentRow(song) && isPlaying,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                    // YouTube pages sideways twenty at a time while SoundCloud keeps
+                    // the full popular list accessible both sideways and via Show all.
+                    val top = if (isSoundCloudArtist) state.data else state.data.take(MAX_ARTIST_SONGS)
+                    if (top.isNotEmpty()) item {
+                        val topSongsTitle = if (isSoundCloudArtist) {
+                            "Popular tracks"
+                        } else {
+                            stringResource(R.string.top_songs)
                         }
+                        ArtistSongsCarousel(
+                            title = topSongsTitle,
+                            songs = top,
+                            allSongs = state.data,
+                            palette = palette,
+                            currentSong = currentSong,
+                            isPlaying = isPlaying,
+                            downloadedTint = downloadedTint,
+                            showAll = state.data.size > MAX_ARTIST_SONGS || (isSoundCloudArtist && state.data.size > SONGS_PER_COLUMN),
+                            onShowAll = {
+                                onActiveShelfChange(
+                                    HomeShelf(
+                                        title = topSongsTitle,
+                                        items = state.data.map { s ->
+                                            ShelfItem(
+                                                title = s.title,
+                                                subtitle = listOfNotNull(
+                                                    s.artist.takeIf { it.isNotBlank() },
+                                                    s.durationText?.takeIf { it.isNotBlank() },
+                                                ).joinToString(" • "),
+                                                thumbnailUrl = s.thumbnailUrl,
+                                                videoId = s.videoId,
+                                                browseId = null,
+                                                isPreview = s.isPreview,
+                                            )
+                                        },
+                                        layout = ShelfLayout.LIST,
+                                    ),
+                                )
+                            },
+                            onSongClick = onSongClick,
+                            onSongLongPress = onSongLongPress,
+                        )
                     }
                 } else {
                     // Every row on an album carries the same sleeve, which is
@@ -783,14 +845,16 @@ fun DetailScreen(
                     itemsIndexed(
                         items = matches,
                         key = { _, entry -> "${entry.index}_${entry.value.videoId}" },
+                        contentType = { _, _ -> "song" },
                     ) { position, entry ->
                         val song = entry.value
                         val isCurrent = isCurrentRow(song)
+                        val scTrackId = if (scSignedIn) SoundCloudService.extractTrackId(song.videoId) else null
                         SongRow(
-                            song = if (numbered) {
+                            song = if (numbered || song.thumbnailUrl != null) {
                                 song
                             } else {
-                                song.copy(thumbnailUrl = song.thumbnailUrl ?: page.thumbnailUrl)
+                                song.copy(thumbnailUrl = page.thumbnailUrl)
                             },
                             onClick = {
                                 onSongClick(queue, position)
@@ -807,6 +871,50 @@ fun DetailScreen(
                             isPlaying = isCurrent && isPlaying,
                             activeTint = palette.accent,
                             searchPlayingStyle = true,
+                            trailing = scTrackId?.let { tid ->
+                                {
+                                    SoundCloudQuickTrackActions(
+                                        liked = tid in scLikedIds,
+                                        reposted = tid in scRepostedIds,
+                                        inactiveColor = palette.onBackgroundVariant,
+                                        onToggleLike = {
+                                            scScope.launch {
+                                                SoundCloudRepository.setTrackLike(tid, tid !in scLikedIds).onFailure { err ->
+                                                    Toast.makeText(
+                                                        scContext,
+                                                        err.message?.takeIf { it.isNotBlank() } ?: scContext.getString(R.string.failed),
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                            }
+                                        },
+                                        onToggleRepost = {
+                                            val willRepost = tid !in scRepostedIds
+                                            scScope.launch {
+                                                SoundCloudRepository.setTrackRepost(tid, willRepost).fold(
+                                                    onSuccess = {
+                                                        Toast.makeText(
+                                                            scContext,
+                                                            scContext.getString(
+                                                                if (willRepost) R.string.soundcloud_repost_added
+                                                                else R.string.soundcloud_repost_removed,
+                                                            ),
+                                                            Toast.LENGTH_SHORT,
+                                                        ).show()
+                                                    },
+                                                    onFailure = { err ->
+                                                        Toast.makeText(
+                                                            scContext,
+                                                            err.message?.takeIf { it.isNotBlank() } ?: scContext.getString(R.string.failed),
+                                                            Toast.LENGTH_SHORT,
+                                                        ).show()
+                                                    },
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
+                            },
                         )
                         if (position < matches.lastIndex) {
                             HorizontalDivider(
@@ -816,6 +924,28 @@ fun DetailScreen(
                                 thickness = 0.5.dp,
                                 color = palette.divider,
                             )
+                        }
+                    }
+                    if (onLoadMore != null && page.continuation?.startsWith("sc:") == true) {
+                        item(key = "sc-load-more") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 16.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (loadingMore) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(24.dp),
+                                        strokeWidth = 2.dp,
+                                        color = palette.accent,
+                                    )
+                                } else {
+                                    OutlinedButton(onClick = onLoadMore) {
+                                        Text("Load more", color = palette.onBackground)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -831,6 +961,7 @@ fun DetailScreen(
                 itemsIndexed(
                     suggested,
                     key = { _, song -> "suggested-${song.videoId}" },
+                    contentType = { _, _ -> "suggested_song" },
                 ) { index, song ->
                     SuggestedSongRow(
                         song = song,
@@ -852,39 +983,74 @@ fun DetailScreen(
                 }
             }
 
-            // Albums / Singles & EPs carousels (artist pages).
+            // Tracks / Albums / Playlists / Reposts / Likes carousels (artist pages).
             items(page.sections) { shelf ->
-                val canShowAll = shelf.items.size > ARTIST_ROW_MAX_ITEMS
-                val displayItems = remember(shelf.items) {
-                    if (canShowAll) shelf.items.take(ARTIST_ROW_MAX_ITEMS) else shelf.items
-                }
-                Column(Modifier.padding(top = 22.dp)) {
-                    SectionHeading(
-                        title = shelf.title,
-                        palette = palette,
-                        onShowAll = if (canShowAll) { { onActiveShelfChange(shelf) } } else null,
-                        horizontalPadding = ARTIST_CONTENT_GUTTER,
-                    )
-                    val carouselState = rememberLazyListState()
-                    LazyRow(
-                        state = carouselState,
-                        contentPadding = PaddingValues(horizontal = ARTIST_CONTENT_GUTTER),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        flingBehavior = rememberSnapFlingBehavior(lazyListState = carouselState),
-                    ) {
-                        items(displayItems) { item ->
-                            SectionCard(
-                                item = item,
+                if (shelf.layout == ShelfLayout.LIST) {
+                    val shelfSongs = remember(shelf.items) {
+                        shelf.items.mapNotNull(::shelfItemToSong)
+                    }
+                    if (shelfSongs.isNotEmpty()) {
+                        Column(Modifier.padding(top = 22.dp)) {
+                            ArtistSongsCarousel(
+                                title = shelf.title,
+                                songs = shelfSongs,
+                                allSongs = shelfSongs,
                                 palette = palette,
-                                onClick = { onSectionItemClick(item) },
-                                onLongPress = onSectionItemLongPress?.let { { it(item) } },
-                                modifier = Modifier.width(if (item.isVideo) VIDEO_CARD_WIDTH else SHELF_CARD_WIDTH),
+                                currentSong = currentSong,
+                                isPlaying = isPlaying,
+                                downloadedTint = downloadedTint,
+                                showAll = shelfSongs.size > SONGS_PER_COLUMN,
+                                onShowAll = { onActiveShelfChange(shelf) },
+                                onSongClick = onSongClick,
+                                onSongLongPress = onSongLongPress,
                             )
+                        }
+                    }
+                } else {
+                    val canShowAll = shelf.items.size > ARTIST_ROW_MAX_ITEMS
+                    val displayItems = remember(shelf.items) {
+                        if (canShowAll) shelf.items.take(ARTIST_ROW_MAX_ITEMS) else shelf.items
+                    }
+                    Column(Modifier.padding(top = 22.dp)) {
+                        SectionHeading(
+                            title = shelf.title,
+                            palette = palette,
+                            onShowAll = if (canShowAll) { { onActiveShelfChange(shelf) } } else null,
+                            horizontalPadding = ARTIST_CONTENT_GUTTER,
+                        )
+                        val carouselState = rememberLazyListState()
+                        LazyRow(
+                            state = carouselState,
+                            contentPadding = PaddingValues(horizontal = ARTIST_CONTENT_GUTTER),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            flingBehavior = rememberSnapFlingBehavior(lazyListState = carouselState),
+                        ) {
+                            items(displayItems) { item ->
+                                SectionCard(
+                                    item = item,
+                                    palette = palette,
+                                    onClick = { onSectionItemClick(item) },
+                                    onLongPress = onSectionItemLongPress?.let { { it(item) } },
+                                    modifier = Modifier.width(if (item.isVideo) VIDEO_CARD_WIDTH else SHELF_CARD_WIDTH),
+                                )
+                            }
                         }
                     }
                 }
             }
             if (isArtist) aboutItem()
+        }
+
+        if (onLoadMore != null && page.continuation?.startsWith("sc:") == true && page.songs is UiState.Success) {
+            val loadMore by rememberUpdatedState(onLoadMore)
+            LaunchedEffect(listState, loadingMore, page.continuation) {
+                snapshotFlow {
+                    val layout = listState.layoutInfo
+                    (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) to layout.totalItemsCount
+                }.collect { (lastVisible, total) ->
+                    if (!loadingMore && total > 0 && lastVisible >= total - 4) loadMore()
+                }
+            }
         }
 
                 if (folder != null && folderState != null && folderState.selecting) {
@@ -899,6 +1065,25 @@ fun DetailScreen(
                 }
 
     }
+} else if (targetShelf.layout == ShelfLayout.LIST) {
+    val listSongs = remember(targetShelf.items, songs) {
+        if (songs.size == targetShelf.items.size && songs.firstOrNull()?.videoId == targetShelf.items.firstOrNull()?.videoId) {
+            songs
+        } else {
+            targetShelf.items.mapNotNull(::shelfItemToSong)
+        }
+    }
+    ArtistSongsListPage(
+        songs = listSongs,
+        palette = palette,
+        currentSong = currentSong,
+        isPlaying = isPlaying,
+        downloadedTint = downloadedTint,
+        onSongClick = onSongClick,
+        onSongLongPress = onSongLongPress,
+        onSongSwipe = onSongSwipe,
+        contentPadding = contentPadding,
+    )
 } else {
     ArtistShelfGridPage(
         shelf = targetShelf,
@@ -994,10 +1179,7 @@ private fun ReleaseHeader(
                             // neither end of it shows as a line.
                             drawRect(
                                 brush = Brush.verticalGradient(
-                                    colorStops = Array(FADE_CURVE_STOPS + 1) { i ->
-                                        val t = i / FADE_CURVE_STOPS.toFloat()
-                                        t to Color.Black.copy(alpha = 1f - smootherStep(t))
-                                    },
+                                    colorStops = FullBleedFadeColorStops,
                                     startY = size.height * (1f - FULL_BLEED_FADE_FRACTION),
                                     endY = size.height,
                                 ),
@@ -1509,13 +1691,17 @@ private fun PageBackground(
     val softenFoot = canvas == null && !reduceDynamicBlur &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val art = heroUrl ?: page.thumbnailUrl.artworkAt(HEADER_ART_PX)
+    val headerVisible by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex == 0 }
+    }
+    if (!headerVisible) return
 
     Box(modifier.clipToBounds()) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(artHeight)
-                .offset { IntOffset(0, listState.headerTop(artHeight.toPx()).roundToInt()) },
+                .graphicsLayer { translationY = listState.headerTop(artHeight.toPx()) },
         ) {
             AsyncImage(
                 model = art,
@@ -1596,6 +1782,11 @@ private fun LazyListState.headerTop(artHeightPx: Float): Float =
     if (firstVisibleItemIndex == 0) -firstVisibleItemScrollOffset.toFloat() else -artHeightPx * 2f
 
 /** Where the blurred copy starts to show and where it has fully taken over. */
+private val FullBleedFadeColorStops = Array(FADE_CURVE_STOPS + 1) { i ->
+    val t = i / FADE_CURVE_STOPS.toFloat()
+    t to Color.Black.copy(alpha = 1f - smootherStep(t))
+}
+
 private val SOFT_FOOT_MASK = Brush.verticalGradient(
     0.55f to Color.Transparent,
     0.85f to Color.Black,
@@ -2392,16 +2583,37 @@ private fun SectionCard(
         modifier = modifier
             .longPressMenuClickable(onClick = onClick, onLongClick = onLongPress),
     ) {
-        AsyncImage(
-            model = item.thumbnailUrl.artworkAt(CARD_ART_PX),
-            contentDescription = null,
+        val artUrl = item.thumbnailUrl.artworkAt(CARD_ART_PX)
+        var artFailed by remember(artUrl) { mutableStateOf(false) }
+        val shape = RoundedCornerShape(10.dp)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(10.dp))
-                .thumbnailBorder(RoundedCornerShape(10.dp))
+                .clip(shape)
+                .thumbnailBorder(shape)
                 .background(palette.elevated),
-        )
+        ) {
+            if (artUrl == null || artFailed) {
+                val placeholderIcon = when {
+                    item.browseId?.startsWith(SOUNDCLOUD_ARTIST_PREFIX) == true -> Icons.Rounded.Person
+                    else -> BitChordIcons.MusicNote
+                }
+                CoverPlaceholder(
+                    icon = placeholderIcon,
+                    base = palette.elevated,
+                    tint = palette.onBackgroundVariant,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+            AsyncImage(
+                model = artUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                onState = { artFailed = it is AsyncImagePainter.State.Error },
+                modifier = Modifier.matchParentSize(),
+            )
+        }
         Spacer(Modifier.height(8.dp))
         Text(
             text = item.title,
@@ -2417,6 +2629,216 @@ private fun SectionCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+private fun shelfItemToSong(item: ShelfItem): Song? {
+    val vid = item.videoId ?: return null
+    SoundCloudService.extractTrackId(vid)?.let { tid ->
+        SoundCloudService.cachedTrack(tid)?.toSong()?.let { return it }
+    }
+    val parts = item.subtitle.split(" • ").map(String::trim)
+    return Song(
+        videoId = vid,
+        title = item.title,
+        artist = parts.firstOrNull().orEmpty(),
+        thumbnailUrl = item.thumbnailUrl,
+        durationText = parts.getOrNull(1),
+        sourceQuality = if (item.isPreview) "PREVIEW" else null,
+    )
+}
+
+@Composable
+private fun ArtistSongsCarousel(
+    title: String,
+    songs: List<Song>,
+    allSongs: List<Song>,
+    palette: ArtworkPalette,
+    currentSong: Song?,
+    isPlaying: Boolean,
+    downloadedTint: Color?,
+    showAll: Boolean,
+    onShowAll: () -> Unit,
+    onSongClick: (List<Song>, Int) -> Unit,
+    onSongLongPress: (Song) -> Unit,
+) {
+    val isCurrentRow = playingRowMatcher(songs, currentSong)
+    SectionHeading(
+        title = title,
+        palette = palette,
+        onShowAll = if (showAll) onShowAll else null,
+        horizontalPadding = ARTIST_CONTENT_GUTTER,
+    )
+    BoxWithConstraints {
+        val columnWidth = trackColumnWidth(maxWidth)
+        val rowState = rememberLazyListState()
+        LazyRow(
+            state = rowState,
+            contentPadding = PaddingValues(horizontal = ARTIST_CONTENT_GUTTER),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            flingBehavior = rememberSnapFlingBehavior(lazyListState = rowState),
+        ) {
+            items(songs.chunked(SONGS_PER_COLUMN)) { column ->
+                Column(Modifier.width(columnWidth)) {
+                    column.forEach { song ->
+                        CompactSongRow(
+                            song = song,
+                            palette = palette,
+                            onClick = { onSongClick(allSongs, allSongs.indexOf(song)) },
+                            onLongPress = { onSongLongPress(song) },
+                            downloadedTint = downloadedTint,
+                            isCurrent = isCurrentRow(song),
+                            isPlaying = isCurrentRow(song) && isPlaying,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistSongsListPage(
+    songs: List<Song>,
+    palette: ArtworkPalette,
+    currentSong: Song?,
+    isPlaying: Boolean,
+    downloadedTint: Color?,
+    onSongClick: (List<Song>, Int) -> Unit,
+    onSongLongPress: (Song) -> Unit,
+    onSongSwipe: (Song) -> Unit,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+    val isCurrentRow = playingRowMatcher(songs, currentSong)
+    val scToken by AppSettings.soundCloudOAuthToken.collectAsStateWithLifecycle()
+    val scSignedIn = scToken.isNotBlank()
+    val scLikedIds by SoundCloudRepository.likedTrackIds.collectAsStateWithLifecycle()
+    val scRepostedIds by SoundCloudRepository.repostedTrackIds.collectAsStateWithLifecycle()
+    val scScope = rememberCoroutineScope()
+    val scContext = LocalContext.current
+    LazyColumn(
+        state = listState,
+        contentPadding = PaddingValues(
+            top = topBarContentPadding(),
+            bottom = contentPadding.calculateBottomPadding() + 16.dp,
+        ),
+        modifier = modifier.fillMaxSize().background(palette.background),
+    ) {
+        itemsIndexed(
+            items = songs,
+            key = { index, song -> "${index}_${song.videoId}" },
+        ) { index, song ->
+            val isCurrent = isCurrentRow(song)
+            val scTrackId = if (scSignedIn) SoundCloudService.extractTrackId(song.videoId) else null
+            SongRow(
+                song = song,
+                onClick = { onSongClick(songs, index) },
+                onLongPress = { onSongLongPress(song) },
+                onSwipeToQueue = { onSongSwipe(song) },
+                rowBackground = Color.Transparent,
+                subtitleColor = palette.onBackgroundVariant,
+                downloadedTint = downloadedTint,
+                isCurrent = isCurrent,
+                isPlaying = isCurrent && isPlaying,
+                activeTint = palette.accent,
+                searchPlayingStyle = true,
+                trailing = scTrackId?.let { tid ->
+                    {
+                        SoundCloudQuickTrackActions(
+                            liked = tid in scLikedIds,
+                            reposted = tid in scRepostedIds,
+                            inactiveColor = palette.onBackgroundVariant,
+                            onToggleLike = {
+                                scScope.launch {
+                                    SoundCloudRepository.setTrackLike(tid, tid !in scLikedIds).onFailure { err ->
+                                        Toast.makeText(
+                                            scContext,
+                                            err.message?.takeIf { it.isNotBlank() } ?: scContext.getString(R.string.failed),
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
+                            },
+                            onToggleRepost = {
+                                val willRepost = tid !in scRepostedIds
+                                scScope.launch {
+                                    SoundCloudRepository.setTrackRepost(tid, willRepost).fold(
+                                        onSuccess = {
+                                            Toast.makeText(
+                                                scContext,
+                                                scContext.getString(
+                                                    if (willRepost) R.string.soundcloud_repost_added
+                                                    else R.string.soundcloud_repost_removed,
+                                                ),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        },
+                                        onFailure = { err ->
+                                            Toast.makeText(
+                                                scContext,
+                                                err.message?.takeIf { it.isNotBlank() } ?: scContext.getString(R.string.failed),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                    }
+                },
+            )
+            if (index < songs.lastIndex) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = ROW_DIVIDER_INSET),
+                    thickness = 0.5.dp,
+                    color = palette.divider,
+                )
+            }
+        }
+    }
+}
+
+private val SOUNDCLOUD_ORANGE = Color(0xFFFF5500)
+
+@Composable
+private fun SoundCloudQuickTrackActions(
+    liked: Boolean,
+    reposted: Boolean,
+    inactiveColor: Color,
+    onToggleLike: () -> Unit,
+    onToggleRepost: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onToggleLike),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                contentDescription = stringResource(R.string.like),
+                tint = if (liked) SOUNDCLOUD_ORANGE else inactiveColor.copy(alpha = 0.45f),
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onToggleRepost),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Repeat,
+                contentDescription = stringResource(if (reposted) R.string.soundcloud_reposted else R.string.soundcloud_repost),
+                tint = if (reposted) SOUNDCLOUD_ORANGE else inactiveColor.copy(alpha = 0.45f),
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
 }
 

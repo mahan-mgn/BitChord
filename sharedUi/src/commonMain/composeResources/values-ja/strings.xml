@@ -236,4 +236,12 @@
     <plurals name="library_item_count">
         <item quantity="other">%1$d件</item>
     </plurals>
+    <string name="search_soundcloud_hint">SoundCloudを検索またはリンクを貼り付け</string>
+    <string name="search_soundcloud_empty">SoundCloudでトラック、プレイリスト、アーティストを検索するか、soundcloud.comのリンクを貼り付けます。</string>
+    <string name="search_soundcloud_no_results">SoundCloudで「%1$s」に一致する結果はありません。</string>
+    <string name="sign_in_soundcloud">SoundCloud にサインイン</string>
+    <string name="sign_in_with_soundcloud">SoundCloud でサインイン</string>
+    <string name="saved_to_soundcloud">SoundCloud に保存済み</string>
+    <string name="library_sign_in_soundcloud_description">いいねした曲、プレイリスト、フォロー中、再生履歴を表示するには SoundCloud にサインインしてください。</string>
+    <string name="mixes_none_soundcloud">SoundCloud ステーションはまだありません。サインインするか再生を続けてステーションを作成してください。</string>
 </resources>

@@ -21,8 +21,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -110,6 +115,8 @@ fun SongActionsMenu(
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     onStartRadio: () -> Unit,
+    onRelatedTracks: (() -> Unit)? = null,
+    onBehindThisTrack: (() -> Unit)? = null,
     onDownload: () -> Unit,
     /**
      * Copies this track to the WebDAV server. Null hides the row — the caller
@@ -120,6 +127,8 @@ fun SongActionsMenu(
     onUploadToWebDav: (() -> Unit)? = null,
     onToggleLike: () -> Unit,
     onToggleDislike: () -> Unit,
+    isReposted: Boolean = false,
+    onToggleRepost: (() -> Unit)? = null,
     onAddToPlaylist: () -> Unit,
     onOpenAlbum: (String) -> Unit,
     /**
@@ -172,6 +181,8 @@ fun SongActionsMenu(
      */
     audioVersionMissing: Boolean = false,
     onShare: (() -> Unit)? = null,
+    onShareAtTimestamp: (() -> Unit)? = null,
+    shareAtTimestampLabel: String? = null,
     /**
      * Copies what the app logged while starting this track. Null everywhere
      * except the player, where "this track" means something.
@@ -230,9 +241,16 @@ fun SongActionsMenu(
                         onClick = onToggleLike,
                     )
                 }
-                // No dislike for a device file: there is no recommendation
-                // feed on the device for one to steer.
-                if (signedIn && !isOffline) {
+                if (onToggleRepost != null) {
+                    IosMenuQuickAction(
+                        icon = androidx.compose.material.icons.Icons.Rounded.Repeat,
+                        label = stringResource(if (isReposted) R.string.soundcloud_reposted else R.string.soundcloud_repost),
+                        tint = if (isReposted) palette.accent else null,
+                        onClick = onToggleRepost,
+                    )
+                } else if (signedIn && !isOffline) {
+                    // No dislike for a device file: there is no recommendation
+                    // feed on the device for one to steer.
                     IosMenuQuickAction(
                         icon = if (disliked) BrokenHeart.Fill else BrokenHeart.Outline,
                         label = stringResource(R.string.dislike),
@@ -342,6 +360,22 @@ fun SongActionsMenu(
             accent = palette.accent,
             onClick = onStartRadio,
         )
+        onRelatedTracks?.let {
+            ActionRow(
+                icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                label = "Related tracks",
+                accent = palette.accent,
+                onClick = it,
+            )
+        }
+        if (onShareAtTimestamp != null && shareAtTimestampLabel != null) {
+            ActionRow(
+                icon = Icons.Rounded.Link,
+                label = shareAtTimestampLabel,
+                accent = palette.accent,
+                onClick = onShareAtTimestamp,
+            )
+        }
         if (!fromQueue) {
             ActionRow(
                 icon = SfIcons.PlayNext,
@@ -395,6 +429,14 @@ fun SongActionsMenu(
         }
         ActionRow(SfIcons.Info, stringResource(R.string.song_info), accent = palette.accent) {
             showingSongInfo = true
+        }
+        onBehindThisTrack?.let {
+            ActionRow(
+                icon = Icons.Rounded.AutoAwesome,
+                label = stringResource(R.string.soundcloud_behind_this_track),
+                accent = palette.accent,
+                onClick = it,
+            )
         }
 
         // The player's own: about the track playing right now rather than

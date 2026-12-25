@@ -24,6 +24,7 @@ import com.music.bitchord.data.lyrics.LyricsTranslation
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.LastPlayerScreen
+import com.music.bitchord.data.soundcloud.SoundCloudService
 import com.music.bitchord.playback.MusicOnlyPlayback
 import com.music.bitchord.playback.AudioOutputStatus
 import com.music.bitchord.playback.AudioRouting
@@ -75,6 +76,43 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
 
     override val supportsAutoMixCanvas: Boolean get() = true
 
+    override suspend fun trackWaveform(song: Song): List<Float> {
+        val trackId = SoundCloudService.extractTrackId(song.videoId) ?: return emptyList()
+        return SoundCloudService.waveformSamples(trackId)
+    }
+
+    override suspend fun trackComments(song: Song): List<TimedCommentUi> {
+        val trackId = SoundCloudService.extractTrackId(song.videoId) ?: return emptyList()
+        return SoundCloudService.trackComments(trackId, limit = 60).map { c ->
+            TimedCommentUi(
+                id = c.id,
+                body = c.body,
+                author = c.author,
+                authorAvatarUrl = c.authorAvatarUrl,
+                timestampMs = c.timestampMs,
+                createdAt = c.createdAt,
+            )
+        }
+    }
+
+    override val canPostComments: Boolean
+        get() = AppSettings.soundCloudOAuthToken.value.isNotBlank()
+
+    override suspend fun postTrackComment(song: Song, body: String, timestampMs: Long?): Result<TimedCommentUi> =
+        runCatching {
+            val trackId = SoundCloudService.extractTrackId(song.videoId)
+                ?: error("Comments are only supported on SoundCloud tracks")
+            val created = SoundCloudService.postComment(trackId, body, timestampMs)
+            TimedCommentUi(
+                id = created.id,
+                body = created.body,
+                author = created.author,
+                authorAvatarUrl = created.authorAvatarUrl,
+                timestampMs = created.timestampMs,
+                createdAt = created.createdAt,
+            )
+        }
+
 
     override val settings: PlayerSettingsSource = object : PlayerSettingsSource {
         override val animatedCanvas get() = AppSettings.animatedCanvas
@@ -106,6 +144,7 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override val disableBlendEffects get() = AppSettings.disableBlendEffects
         override val showNerdStats get() = AppSettings.showNerdStats
         override val showBestPart get() = AppSettings.showBestPart
+        override val soundCloudLiveComments get() = AppSettings.soundCloudLiveComments
         override val showListenTogetherButton get() = AppSettings.showListenTogetherButton
         override val smartAnalysis get() = AppSettings.smartAnalysis
         override val automixDetail get() = AppSettings.automixDetail

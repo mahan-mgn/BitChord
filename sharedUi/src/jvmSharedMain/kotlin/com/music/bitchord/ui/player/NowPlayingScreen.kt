@@ -42,6 +42,7 @@ import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -83,6 +84,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -431,6 +433,9 @@ private fun LegacyMeshBackdrop(
         palette = palette,
         trackKey = trackKey,
         modifier = modifier,
+        // Smootherstep radial blobs already blend softly without paying a full-screen
+        // 64dp RenderEffect blur behind the player, lyrics, and open animation.
+        blurRadius = 0.dp,
         mix = mix,
         snapKey = snapKey,
         settled = requestedSnap != null,
@@ -1076,6 +1081,24 @@ fun NowPlayingScreen(
     var showAudioOutput by remember { mutableStateOf(false) }
     var showVideoQuality by remember { mutableStateOf(false) }
     var showLyricsProviders by remember { mutableStateOf(false) }
+    var showCommentsSheet by remember { mutableStateOf(false) }
+    val scWaveform by produceState<List<Float>>(emptyList(), song.videoId) {
+        value = runCatching { PlayerPlatform.host.trackWaveform(song) }.getOrDefault(emptyList())
+    }
+    val scLiveComments by PlayerSettings.soundCloudLiveComments.collectAsStateWithLifecycle()
+    var scComments by remember(song.videoId) { mutableStateOf<List<TimedCommentUi>>(emptyList()) }
+    LaunchedEffect(song.videoId) {
+        scComments = runCatching { PlayerPlatform.host.trackComments(song) }.getOrDefault(emptyList())
+    }
+    val scCommentFractions = remember(scComments, durationMs) {
+        if (durationMs <= 0L) emptyList()
+        else scComments.mapNotNull { it.timestampMs }
+            .filter { it > 0L }
+            .sorted()
+            .distinctBy { ((it.toFloat() / durationMs) * 28f).toInt() }
+            .map { (it.toFloat() / durationMs).coerceIn(0.01f, 0.99f) }
+            .take(24)
+    }
     // Gated on the Bluetooth permission the first time — see [rememberOutputPicker].
     val openAudioOutput = rememberOutputPicker { showAudioOutput = true }
     // Listening in a party whose host has taken the controls: the transport
@@ -1381,7 +1404,7 @@ fun NowPlayingScreen(
     val overlayOpen = remember {
         derivedStateOf {
             currentMenuOpen() || showAudioPipeline || showCast || showAudioOutput || showVideoQuality ||
-                showLyricsProviders || showListenTogetherMembers || lyricsShare != null || currentLyricsOffsetOpen
+                showLyricsProviders || showCommentsSheet || showListenTogetherMembers || lyricsShare != null || currentLyricsOffsetOpen
         }
     }
     val lyricsShareEnabled = lyricsShareAvailable
@@ -1468,6 +1491,8 @@ fun NowPlayingScreen(
     PlayerBackHandler(enabled = showVideoQuality) { showVideoQuality = false }
 
     PlayerBackHandler(enabled = showLyricsProviders) { showLyricsProviders = false }
+
+    PlayerBackHandler(enabled = showCommentsSheet) { showCommentsSheet = false }
 
     PlayerBackHandler(enabled = showListenTogetherMembers) { showListenTogetherMembers = false }
 
@@ -1936,8 +1961,8 @@ fun NowPlayingScreen(
             else -> infoTransition.cancelDrag()
         }
     }
-    val skipSwipeGesture = Modifier.pointerInput(showAudioPipeline, showCast, panelScrolling, controlsLocked, queueOpen) {
-        if (showAudioPipeline || showCast || panelScrolling || queueOpen) return@pointerInput
+    val skipSwipeGesture = Modifier.pointerInput(showAudioPipeline, showCast, showCommentsSheet, panelScrolling, controlsLocked, queueOpen) {
+        if (showAudioPipeline || showCast || showCommentsSheet || panelScrolling || queueOpen) return@pointerInput
         var total = 0f
         var acceptsDrag = false
         detectHorizontalDragGestures(
@@ -2088,6 +2113,22 @@ fun NowPlayingScreen(
             LyricsOffsetSheet(
                 hazeState = playerHaze,
                 onDismiss = onDismissLyricsOffset,
+            )
+        }
+        if (showCommentsSheet) {
+            TimedCommentsSheet(
+                comments = scComments,
+                position = position,
+                hazeState = playerHaze,
+                onSeek = onSeek,
+                onDismiss = { showCommentsSheet = false },
+                canPostComments = PlayerPlatform.host.canPostComments,
+                onPostComment = { body, timestampMs ->
+                    PlayerPlatform.host.postTrackComment(song, body, timestampMs)
+                        .onSuccess { created ->
+                            scComments = listOf(created) + scComments.filterNot { it.id == created.id }
+                        }
+                },
             )
         }
         lyricsShare?.let { request ->
@@ -2430,6 +2471,9 @@ fun NowPlayingScreen(
                                 ?.let { it.start..it.end },
                             onScrub = onScrub,
                             onScrubFinished = onScrubFinished,
+                            waveform = scWaveform,
+                            commentFractions = scCommentFractions,
+                            onCommentMarkerClick = { f -> if (durationMs > 0L) onSeek((f * durationMs).toLong()) },
                         ) {
                             PlaybackQualityLabel(
                                 song = song,
@@ -2803,10 +2847,33 @@ fun NowPlayingScreen(
                                     // Faded with the player rather than flown with
                                     // the sleeve: the cover in the bar has none.
                                     .graphicsLayer { alpha = if (panelOpen) 0f else dockFade() },
-                                bestPart = { BestPartPill(
-                                    song, position, playerHaze, onSeek,
-                                    overlayOpen = { overlayOpen.value },
-                                ) },
+                                bestPart = {
+                                    Column(horizontalAlignment = Alignment.Start) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            BestPartPill(song, position, playerHaze, onSeek, overlayOpen = { overlayOpen.value })
+                                            if (scComments.isNotEmpty()) {
+                                                CommentsPill(
+                                                    count = scComments.size,
+                                                    hazeState = playerHaze,
+                                                    onClick = { showCommentsSheet = true },
+                                                    overlayOpen = { overlayOpen.value },
+                                                )
+                                            }
+                                        }
+                                        if (scLiveComments && scComments.isNotEmpty() && !showCommentsSheet && !lyricsOpen && !queueOpen) {
+                                            LiveCommentPill(
+                                                comments = scComments,
+                                                position = position,
+                                                hazeState = playerHaze,
+                                                onClick = { showCommentsSheet = true },
+                                                overlayOpen = { overlayOpen.value },
+                                            )
+                                        }
+                                    }
+                                },
                             )
                         }
                     },
@@ -2857,6 +2924,9 @@ fun NowPlayingScreen(
                                         ?.let { it.start..it.end },
                                     onScrub = onScrub,
                                     onScrubFinished = onScrubFinished,
+                                    waveform = scWaveform,
+                                    commentFractions = scCommentFractions,
+                                    onCommentMarkerClick = { f -> if (durationMs > 0L) onSeek((f * durationMs).toLong()) },
                                 ) {
                                     PlaybackQualityLabel(
                                         song = song,
@@ -3274,7 +3344,7 @@ fun NowPlayingScreen(
                 // only a modest floor rather than an opaque status-bar surface.
                 val playerSubviewOpen = lyricsOpen || queueOpen || lyricsOffsetOpen ||
                     showAudioPipeline || showCast || showAudioOutput || showVideoQuality || showLyricsProviders ||
-                    lyricsShare != null
+                    showCommentsSheet || lyricsShare != null
                 val topGradientAlpha = if (playerSubviewOpen) {
                     maxOf(artworkStatusScrimAlpha, SUBVIEW_STATUS_SCRIM_MIN_ALPHA)
                 } else {
@@ -3520,8 +3590,8 @@ fun NowPlayingScreen(
                             // half second lying across a list the finger was already
                             // scrolling.
                             .onGloballyPositioned { dismissBandSpace = it }
-                            .pointerInput(showAudioPipeline, showCast, panelScrolling) {
-                                if (showAudioPipeline || showCast || panelScrolling) return@pointerInput
+                            .pointerInput(showAudioPipeline, showCast, showCommentsSheet, panelScrolling) {
+                                if (showAudioPipeline || showCast || showCommentsSheet || panelScrolling) return@pointerInput
                                 awaitEachGesture {
                                     // Unconsumed on purpose, as the blanket version was:
                                     // the collapsed sleeve's own clickable — the way back
@@ -4340,10 +4410,33 @@ fun NowPlayingScreen(
                                             }
                                         },
                                     // Under the stats, or in their place with them off.
-                                    bestPart = { BestPartPill(
-                                    song, position, playerHaze, onSeek,
-                                    overlayOpen = { overlayOpen.value },
-                                ) },
+                                    bestPart = {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                BestPartPill(song, position, playerHaze, onSeek, overlayOpen = { overlayOpen.value })
+                                                if (scComments.isNotEmpty()) {
+                                                    CommentsPill(
+                                                        count = scComments.size,
+                                                        hazeState = playerHaze,
+                                                        onClick = { showCommentsSheet = true },
+                                                        overlayOpen = { overlayOpen.value },
+                                                    )
+                                                }
+                                            }
+                                            if (scLiveComments && scComments.isNotEmpty() && !showCommentsSheet && !lyricsOpen && !queueOpen) {
+                                                LiveCommentPill(
+                                                    comments = scComments,
+                                                    position = position,
+                                                    hazeState = playerHaze,
+                                                    onClick = { showCommentsSheet = true },
+                                                    overlayOpen = { overlayOpen.value },
+                                                )
+                                            }
+                                        }
+                                    },
                                 )
                             }
                         }
@@ -4917,6 +5010,9 @@ fun NowPlayingScreen(
                             ?.let { it.start..it.end },
                         onScrub = onScrub,
                         onScrubFinished = onScrubFinished,
+                        waveform = scWaveform,
+                        commentFractions = scCommentFractions,
+                        onCommentMarkerClick = { f -> if (durationMs > 0L) onSeek((f * durationMs).toLong()) },
                     ) {
                         PlaybackQualityLabel(
                             song = song,
