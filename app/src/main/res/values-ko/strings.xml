@@ -1670,4 +1670,23 @@
     <string name="soundcloud_stream_format_opus_detail">저비트레이트 Opus 및 AAC 96 kbps 우선</string>
     <string name="soundcloud_hide_previews">30초 미리듣기 트랙 숨기기</string>
     <string name="soundcloud_hide_previews_subtitle">차트, 피드, 검색 및 라디오에서 30초 SoundCloud Go+ 미리듣기를 제외합니다</string>
+    <string name="soundcloud_enabled">Enable SoundCloud</string>
+    <string name="soundcloud_enabled_subtitle">Show SoundCloud in Search and Library, and allow direct SoundCloud playback and links</string>
+    <string name="soundcloud_auto_match_previews">Auto-match 30s previews</string>
+    <string name="soundcloud_auto_match_previews_subtitle">Automatically play the full track from addons or YouTube Music when a SoundCloud track is preview-only</string>
+    <string name="soundcloud_live_comments">Live timed comments</string>
+    <string name="soundcloud_live_comments_subtitle">Show a floating comment on the player as playback reaches timed SoundCloud comments</string>
+    <string name="soundcloud_behind_this_track">Behind this track</string>
+    <string name="soundcloud_behind_load_error">Couldn\'t load track details from SoundCloud.</string>
+    <string name="soundcloud_plays">Plays</string>
+    <string name="soundcloud_description">Description</string>
+    <string name="soundcloud_credits">Credits</string>
+    <string name="soundcloud_track_details">Track Details</string>
+    <string name="soundcloud_buy_link">Buy / External Link</string>
+    <string name="soundcloud_related_tracks">Related Tracks</string>
+    <string name="soundcloud_see_all">See all</string>
+    <string name="soundcloud_read_more">Read more</string>
+    <string name="soundcloud_show_less">Show less</string>
+    <string name="soundcloud_open_on_soundcloud">Open on SoundCloud</string>
+    <string name="soundcloud_copied_value">%1$s copied</string>
 </resources>
