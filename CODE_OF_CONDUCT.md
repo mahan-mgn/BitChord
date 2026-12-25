@@ -15,8 +15,7 @@ The following behaviors are unacceptable within the project:
 - Unwelcome sexual attention, advances, or inappropriate language.
 
 ## Reporting
-If you experience or witness unacceptable behavior, report it privately to the project maintainer:
-- Email: `kushagrasinghx@gmail.com`
+If you experience or witness unacceptable behavior, report it privately through this repository's **Security** tab or contact [@mahan-mgn](https://github.com/mahan-mgn) via GitHub.
 
 Reports will be handled privately and with appropriate discretion.
 

@@ -1,18 +1,22 @@
 # Maintainers
 
-This document lists the maintainers responsible for BitChord.
+This document lists the maintainer of this **BitChord+** fork and credits the upstream project creator.
+
+## Fork Maintainer
 
 | Maintainer | GitHub | Responsibilities |
 |---|---|---|
-| Kushagra Singh | [@kushagrasinghx](https://github.com/kushagrasinghx) | Project creator, core architecture, release management, and PR reviews |
+| Mahan | [@mahan-mgn](https://github.com/mahan-mgn) | BitChord+ customization, SoundCloud integration, performance tuning, upstream sync, and releases |
 
-## Responsibilities
+## Upstream Creator
 
-Maintainers oversee project direction, repository maintenance, review and merging of contributions, and release management.
+| Creator | GitHub | Notes |
+|---|---|---|
+| Kushagra Singh | [@kushagrasinghx](https://github.com/kushagrasinghx) | Creator of upstream [TeamBitChord/BitChord](https://github.com/TeamBitChord/BitChord) |
 
 ## Contributors
 
-This list is automatically generated from GitHub repository contributor data.
+This section can be updated automatically from GitHub repository contributor data and includes upstream contributors credited under GPLv3.
 
 <!-- BEGIN CONTRIBUTORS -->
 - [@kushagrasinghx](https://github.com/kushagrasinghx)

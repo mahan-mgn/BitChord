@@ -1,8 +1,8 @@
-# Security Policy
+# Security Policy — BitChord+
 
 ## Supported versions
 
-BitChord ships often, so only the latest release gets security fixes. If you're on an older build, update from the [Releases](https://github.com/TeamBitChord/BitChord/releases) page before reporting.
+Only the latest release of **BitChord+** receives fixes. If you're on an older build, update from the [Releases](https://github.com/mahan-mgn/BitChord/releases) page before reporting.
 
 | Version | Supported |
 |---|---|
@@ -31,13 +31,13 @@ In scope:
 
 - The BitChord apps in this repository: Android (phone, TV, Wear OS), the web app and the browser extension
 - The Listen Together server in `backend/`
-- How BitChord stores and sends account data: Discord, Google and Drive sign-ins, SMB credentials, backups and party codes
+- How BitChord+ stores and sends account data: SoundCloud, Discord, Google and Drive sign-ins, SMB credentials, backups and party codes
 - The build and release pipeline in `.github/workflows`
 - Official release artifacts published on this repository's Releases page
 
 Out of scope:
 
-- Vulnerabilities in third-party services BitChord talks to (YouTube, Deezer, Discord, Google and others). Report those to the service.
+- Vulnerabilities in third-party services BitChord+ talks to (YouTube, SoundCloud, Deezer, Discord, Google and others). Report those to the service.
 - Builds from forks, mirrors or app stores this project doesn't publish
 - Attacks that need a rooted or jailbroken device, or physical access to an unlocked one
 - Self-hosted copies of the Listen Together server that were changed or misconfigured
