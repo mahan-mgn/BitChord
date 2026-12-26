@@ -3437,7 +3437,11 @@ private fun BitChordApp(
                                     contentPadding = listPadding,
                                 )
                             } else if (pageRoute is AppRoute.LibraryShowAll) {
-                                pageRoute.shelf.let { shelf ->
+                                pageRoute.shelf.let { snapshot ->
+                                    val liveLibrary = if (isSoundCloudCatalog) {
+                                        (soundCloudLibrary as? UiState.Success)?.data
+                                    } else null
+                                    val shelf = liveLibrary?.shelves?.firstOrNull { it.title == snapshot.title } ?: snapshot
                                     LibraryGridPage(
                                         shelf = shelf,
                                         gridState = libraryShowAllGridState,
@@ -7077,6 +7081,14 @@ private fun BitChordApp(
                     SoundCloudVerificationScreen(
                         challengeUrl = challengeUrl,
                         modifier = Modifier.navigationBarsPadding(),
+                        onVerified = {
+                            SoundCloudRepository.clearPendingChallenge()
+                            Toast.makeText(
+                                context,
+                                "Verification complete — please retry your action.",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        },
                     )
                 }
             }

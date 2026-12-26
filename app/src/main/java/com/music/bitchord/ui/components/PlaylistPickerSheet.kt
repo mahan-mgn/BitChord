@@ -533,7 +533,12 @@ private fun NewPlaylistForm(
                     .padding(horizontal = 22.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                PlaylistPrivacy.entries.forEach { option ->
+                val options = if (soundCloud) {
+                    PlaylistPrivacy.entries.filterNot { it == PlaylistPrivacy.UNLISTED }
+                } else {
+                    PlaylistPrivacy.entries
+                }
+                options.forEach { option ->
                     PrivacyPill(
                         icon = option.icon,
                         label = option.label,

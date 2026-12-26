@@ -1390,15 +1390,17 @@ object SoundCloudService {
     suspend fun myRepostedTrackIds(): Set<String> {
         val token = AppSettings.soundCloudOAuthToken.value.trim()
         if (token.isEmpty()) return emptySet()
-        val obj = apiGet("/me/track_reposts/ids", mapOf("limit" to "5000", "linked_partitioning" to "1"), includeAuth = true).jsonObject
-        return obj["collection"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content.takeIf(String::isNotBlank) }?.toSet().orEmpty()
+        return fetchPaged("/me/track_reposts/ids", includeAuth = true, maxPages = 10)
+            .mapNotNull { it.jsonPrimitive.content.takeIf(String::isNotBlank) }
+            .toSet()
     }
 
     suspend fun myRepostedPlaylistIds(): Set<String> {
         val token = AppSettings.soundCloudOAuthToken.value.trim()
         if (token.isEmpty()) return emptySet()
-        val obj = apiGet("/me/playlist_reposts/ids", mapOf("limit" to "5000", "linked_partitioning" to "1"), includeAuth = true).jsonObject
-        return obj["collection"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content.takeIf(String::isNotBlank) }?.toSet().orEmpty()
+        return fetchPaged("/me/playlist_reposts/ids", includeAuth = true, maxPages = 10)
+            .mapNotNull { it.jsonPrimitive.content.takeIf(String::isNotBlank) }
+            .toSet()
     }
 
     suspend fun myFollowingIds(userId: String? = null): Set<String> {
