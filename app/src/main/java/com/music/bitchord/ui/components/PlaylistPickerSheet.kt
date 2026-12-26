@@ -71,6 +71,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.music.bitchord.R
+import com.music.bitchord.sharedui.resources.Res
+import com.music.bitchord.sharedui.resources.saved_to_soundcloud
 import com.music.bitchord.data.model.PlaylistPrivacy
 import com.music.bitchord.data.model.ROW_ART_PX
 import com.music.bitchord.data.model.Song
@@ -119,6 +121,7 @@ fun PlaylistPickerSheet(
     song: Song? = null,
     startCreating: Boolean = false,
     offline: Boolean = false,
+    soundCloud: Boolean = false,
     headerTitle: String? = null,
     songs: List<Song> = emptyList(),
 ) {
@@ -178,6 +181,7 @@ fun PlaylistPickerSheet(
                     onClose = { closeAfter {} },
                     onCreate = { name, privacy -> closeAfter { onCreate(name, privacy) } },
                     offline = offline,
+                    soundCloud = soundCloud,
                 )
             } else {
                 SheetTopBar(
@@ -421,6 +425,7 @@ private fun NewPlaylistForm(
     onClose: () -> Unit,
     onCreate: (String, PlaylistPrivacy) -> Unit,
     offline: Boolean,
+    soundCloud: Boolean = false,
 ) {
     var name by remember { mutableStateOf("") }
     var privacy by remember { mutableStateOf(PlaylistPrivacy.PRIVATE) }
@@ -457,9 +462,11 @@ private fun NewPlaylistForm(
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = stringResource(
-                            if (offline) R.string.saved_on_this_device else R.string.saved_to_youtube_music_account,
-                        ),
+                        text = when {
+                            offline -> stringResource(R.string.saved_on_this_device)
+                            soundCloud -> org.jetbrains.compose.resources.stringResource(Res.string.saved_to_soundcloud)
+                            else -> stringResource(R.string.saved_to_youtube_music_account)
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

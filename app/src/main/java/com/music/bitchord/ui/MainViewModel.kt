@@ -1349,7 +1349,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     onSuccess = { (a, ex) ->
                         addedCount += a
                         alreadyThereCount += ex
-                        uniqueSongs.forEach { appendToOpenPlaylist(playlist.browseId, it, it.videoId) }
+                        if (a > 0) {
+                            uniqueSongs
+                                .filter { SoundCloudService.isSoundCloudTrack(it.videoId) }
+                                .forEach { appendToOpenPlaylist(playlist.browseId, it, it.videoId) }
+                        }
                         markSoundCloudLibraryStale()
                     },
                     onFailure = { err ->
@@ -4252,6 +4256,88 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } else null,
         )
         viewModelScope.launch {
+            if (playlistId == "reposts") {
+                runCatching { SoundCloudService.repostsPage(limit = 50) }
+                    .onSuccess { feed ->
+                        val user = SoundCloudRepository.me.value ?: runCatching { SoundCloudService.me() }.getOrNull()
+                        val songs = feed.tracks.map { it.toSong() }
+                        val repostedAlbums = feed.playlists.filter { it.isAlbum }
+                        val repostedPlaylists = feed.playlists.filterNot { it.isAlbum }
+                        val sections = buildList {
+                            if (repostedAlbums.isNotEmpty()) {
+                                add(
+                                    HomeShelf(
+                                        title = "Reposted Albums",
+                                        items = repostedAlbums.map { pl ->
+                                            ShelfItem(
+                                                title = pl.title,
+                                                subtitle = listOfNotNull(
+                                                    pl.owner ?: "SoundCloud",
+                                                    pl.trackCount.takeIf { it > 0 }?.let { "$it tracks" },
+                                                ).joinToString(" · "),
+                                                thumbnailUrl = pl.artworkUrl,
+                                                videoId = null,
+                                                browseId = SOUNDCLOUD_PLAYLIST_PREFIX + pl.id,
+                                            )
+                                        },
+                                        layout = ShelfLayout.CARDS,
+                                    ),
+                                )
+                            }
+                            if (repostedPlaylists.isNotEmpty()) {
+                                add(
+                                    HomeShelf(
+                                        title = "Reposted Playlists",
+                                        items = repostedPlaylists.map { pl ->
+                                            ShelfItem(
+                                                title = pl.title,
+                                                subtitle = listOfNotNull(
+                                                    pl.owner ?: "SoundCloud",
+                                                    pl.trackCount.takeIf { it > 0 }?.let { "$it tracks" },
+                                                ).joinToString(" · "),
+                                                thumbnailUrl = pl.artworkUrl,
+                                                videoId = null,
+                                                browseId = SOUNDCLOUD_PLAYLIST_PREFIX + pl.id,
+                                            )
+                                        },
+                                        layout = ShelfLayout.CARDS,
+                                    ),
+                                )
+                            }
+                        }
+                        val state = if (songs.isEmpty() && sections.isEmpty()) {
+                            UiState.Error(text(R.string.soundcloud_empty_reposts))
+                        } else {
+                            UiState.Success(songs)
+                        }
+                        val art = songs.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }?.thumbnailUrl
+                            ?: feed.playlists.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
+                            ?: user?.avatarUrl
+                        val detailContinuation = if (feed.nextHref != null && (songs.isNotEmpty() || sections.isNotEmpty())) {
+                            "sc:detail:reposts:${feed.nextHref}"
+                        } else null
+                        _detailStack.value = _detailStack.value.map { page ->
+                            if (page.browseId == browseId) {
+                                page.copy(
+                                    title = "Reposts",
+                                    subtitle = user?.name ?: subtitle.ifBlank { "SoundCloud" },
+                                    thumbnailUrl = art ?: page.thumbnailUrl,
+                                    type = BrowseType.PLAYLIST,
+                                    library = null,
+                                    songs = state,
+                                    sections = sections,
+                                    continuation = detailContinuation,
+                                )
+                            } else page
+                        }
+                    }
+                    .onFailure { err ->
+                        _detailStack.value = _detailStack.value.map { page ->
+                            if (page.browseId == browseId) page.copy(songs = UiState.Error(err.friendly())) else page
+                        }
+                    }
+                return@launch
+            }
             runCatching { SoundCloudService.playlistPage(playlistId, limit = if (isSpecial) 50 else 100) }
                 .onSuccess { fetched ->
                     val pl = fetched.playlist

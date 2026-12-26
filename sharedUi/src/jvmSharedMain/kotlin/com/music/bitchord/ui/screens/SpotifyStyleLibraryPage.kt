@@ -84,6 +84,7 @@ import com.music.bitchord.sharedui.resources.library_view_list
 import com.music.bitchord.sharedui.resources.new_playlist
 import com.music.bitchord.sharedui.resources.pinned
 import com.music.bitchord.sharedui.resources.playlists
+import com.music.bitchord.sharedui.resources.saved_to_soundcloud
 import com.music.bitchord.sharedui.resources.saved_to_youtube_music
 import com.music.bitchord.ui.components.LIBRARY_GRID_SPACING
 import com.music.bitchord.ui.components.PAGE_GUTTER
@@ -126,6 +127,7 @@ internal fun SpotifyStyleLibraryPage(
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
     onNewPlaylist: (() -> Unit)? = null,
+    soundCloudMode: Boolean = false,
 ) {
     var query by rememberSaveable(shelf.title) { mutableStateOf("") }
     var gridView by rememberSaveable { mutableStateOf(false) }
@@ -174,13 +176,18 @@ internal fun SpotifyStyleLibraryPage(
                             NewShelfCard(
                                 icon = BitChordIcons.Plus,
                                 label = stringResource(Res.string.new_playlist),
-                                subtitle = stringResource(Res.string.saved_to_youtube_music),
+                                subtitle = stringResource(
+                                    if (soundCloudMode) Res.string.saved_to_soundcloud else Res.string.saved_to_youtube_music,
+                                ),
                                 onClick = onNewPlaylist,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     } else {
-                        SpotifyNewPlaylistRow(onClick = onNewPlaylist)
+                        SpotifyNewPlaylistRow(
+                            onClick = onNewPlaylist,
+                            soundCloudMode = soundCloudMode,
+                        )
                     }
                 }
             }
@@ -445,7 +452,10 @@ private fun SpotifyLibraryRow(
 private const val ROW_ART_PX_LIB = 226
 
 @Composable
-private fun SpotifyNewPlaylistRow(onClick: () -> Unit) {
+private fun SpotifyNewPlaylistRow(
+    onClick: () -> Unit,
+    soundCloudMode: Boolean = false,
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -476,7 +486,9 @@ private fun SpotifyNewPlaylistRow(onClick: () -> Unit) {
                 color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
-                text = stringResource(Res.string.saved_to_youtube_music),
+                text = stringResource(
+                    if (soundCloudMode) Res.string.saved_to_soundcloud else Res.string.saved_to_youtube_music,
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

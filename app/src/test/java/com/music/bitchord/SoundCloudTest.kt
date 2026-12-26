@@ -137,6 +137,36 @@ class SoundCloudTest {
     }
 
     @Test
+    fun collectActivity_handlesUnwrappedTracksAndAlbums() {
+        val raw = Json.parseToJsonElement(
+            """
+            [
+              {
+                "id": 303,
+                "kind": "track",
+                "title": "Direct Track",
+                "duration": 120000,
+                "user": { "id": 3, "username": "Artist C" }
+              },
+              {
+                "id": 404,
+                "kind": "playlist",
+                "title": "Direct Album",
+                "is_album": true,
+                "track_count": 8,
+                "user": { "id": 4, "username": "Artist D" }
+              }
+            ]
+            """.trimIndent(),
+        ).jsonArray
+
+        val (tracks, playlists) = runBlocking { SoundCloudService.collectActivity(raw) }
+        assertEquals(listOf("303"), tracks.map { it.id })
+        assertEquals(listOf("404"), playlists.map { it.id })
+        assertTrue(playlists[0].isAlbum)
+    }
+
+    @Test
     fun contextUrnForSource_mapsPlaylistsArtistsAndSystemPlaylists() {
         assertEquals(
             "soundcloud:playlists:12345",
@@ -901,6 +931,132 @@ class SoundCloudTest {
             assertEquals("application/json; charset=utf-8", captured[2].third.first["Content-Type"])
             assertTrue(captured[2].third.second.orEmpty().contains("\"title\":\"My Set\""))
             assertTrue(captured[2].third.second.orEmpty().contains("\"tracks\":[123]"))
+        } finally {
+            SoundCloudService.webRequestExecutor = prevExecutor
+            com.music.bitchord.data.settings.AppSettings.soundCloudOAuthToken.value = prevToken
+            com.music.bitchord.data.settings.AppSettings.soundCloudClientId.value = prevClientId
+            com.music.bitchord.data.settings.AppSettings.soundCloudClientIdFetchedAt.value = prevFetchedAt
+        }
+    }
+
+    @Test
+    fun dataDomeChallenge_detectedWithoutRetryAndUrlValidated() = runBlocking {
+        val challengeUrl = "https://geo.captcha-delivery.com/captcha/?initialCid=abc"
+        val ddBody = """{"url":"$challengeUrl"}"""
+        assertTrue(SoundCloudService.isDataDomeBlock(403, ddBody))
+        assertFalse(SoundCloudService.isDataDomeBlock(404, ddBody))
+        assertEquals(challengeUrl, SoundCloudService.extractDataDomeChallengeUrl(ddBody))
+        assertEquals(null, SoundCloudService.extractDataDomeChallengeUrl("""{"url":"https://evil.example.com/x"}"""))
+        assertEquals(null, SoundCloudService.extractDataDomeChallengeUrl("""{"url":"http://geo.captcha-delivery.com/x"}"""))
+
+        val prevToken = com.music.bitchord.data.settings.AppSettings.soundCloudOAuthToken.value
+        val prevClientId = com.music.bitchord.data.settings.AppSettings.soundCloudClientId.value
+        val prevFetchedAt = com.music.bitchord.data.settings.AppSettings.soundCloudClientIdFetchedAt.value
+        val prevExecutor = SoundCloudService.webRequestExecutor
+        var calls = 0
+        try {
+            com.music.bitchord.data.settings.AppSettings.soundCloudOAuthToken.value = "test-token"
+            com.music.bitchord.data.settings.AppSettings.soundCloudClientId.value = "12345678901234567890123456789012"
+            com.music.bitchord.data.settings.AppSettings.soundCloudClientIdFetchedAt.value = System.currentTimeMillis()
+            SoundCloudService.webRequestExecutor = { _, _, _, _ ->
+                calls++
+                SoundCloudService.RawHttpResponse(403, ddBody)
+            }
+            val caught = try {
+                SoundCloudService.setTrackLike("55", "123", true)
+                null
+            } catch (e: com.music.bitchord.data.soundcloud.SoundCloudChallengeException) {
+                e
+            }
+            assertEquals(1, calls)
+            assertEquals(challengeUrl, caught?.challengeUrl)
+        } finally {
+            SoundCloudService.webRequestExecutor = prevExecutor
+            com.music.bitchord.data.settings.AppSettings.soundCloudOAuthToken.value = prevToken
+            com.music.bitchord.data.settings.AppSettings.soundCloudClientId.value = prevClientId
+            com.music.bitchord.data.settings.AppSettings.soundCloudClientIdFetchedAt.value = prevFetchedAt
+        }
+    }
+
+    @Test
+    fun setTrackLike_treatsUnlike404AsSuccessButThrowsOnLike404() = runBlocking {
+        val prevToken = com.music.bitchord.data.settings.AppSettings.soundCloudOAuthToken.value
+        val prevClientId = com.music.bitchord.data.settings.AppSettings.soundCloudClientId.value
+        val prevFetchedAt = com.music.bitchord.data.settings.AppSettings.soundCloudClientIdFetchedAt.value
+        val prevExecutor = SoundCloudService.webRequestExecutor
+        try {
+            com.music.bitchord.data.settings.AppSettings.soundCloudOAuthToken.value = "test-token"
+            com.music.bitchord.data.settings.AppSettings.soundCloudClientId.value = "12345678901234567890123456789012"
+            com.music.bitchord.data.settings.AppSettings.soundCloudClientIdFetchedAt.value = System.currentTimeMillis()
+            SoundCloudService.webRequestExecutor = { _, _, _, _ ->
+                SoundCloudService.RawHttpResponse(404, "{}")
+            }
+
+            // DELETE 404 means already unliked — should not throw.
+            SoundCloudService.setTrackLike("55", "123", false)
+
+            // PUT 404 is a real failure — must still throw.
+            var threwOnPut = false
+            try {
+                SoundCloudService.setTrackLike("55", "123", true)
+            } catch (e: com.music.bitchord.data.soundcloud.SoundCloudHttpException) {
+                threwOnPut = e.statusCode == 404
+            }
+            assertTrue(threwOnPut)
+        } finally {
+            SoundCloudService.webRequestExecutor = prevExecutor
+            com.music.bitchord.data.settings.AppSettings.soundCloudOAuthToken.value = prevToken
+            com.music.bitchord.data.settings.AppSettings.soundCloudClientId.value = prevClientId
+            com.music.bitchord.data.settings.AppSettings.soundCloudClientIdFetchedAt.value = prevFetchedAt
+        }
+    }
+
+    @Test
+    fun playlistAddAndUnrepost_deduplicateAndRejectNonSoundCloudTracks() = runBlocking {
+        val prevToken = com.music.bitchord.data.settings.AppSettings.soundCloudOAuthToken.value
+        val prevClientId = com.music.bitchord.data.settings.AppSettings.soundCloudClientId.value
+        val prevFetchedAt = com.music.bitchord.data.settings.AppSettings.soundCloudClientIdFetchedAt.value
+        val prevExecutor = SoundCloudService.webRequestExecutor
+        val captured = mutableListOf<Triple<String, String, String?>>()
+        try {
+            com.music.bitchord.data.settings.AppSettings.soundCloudOAuthToken.value = "test-token"
+            com.music.bitchord.data.settings.AppSettings.soundCloudClientId.value = "12345678901234567890123456789012"
+            com.music.bitchord.data.settings.AppSettings.soundCloudClientIdFetchedAt.value = System.currentTimeMillis()
+            SoundCloudService.webRequestExecutor = { method, url, _, body ->
+                captured += Triple(method, url, body)
+                if (method == "PUT" && url.contains("/playlists/")) {
+                    SoundCloudService.RawHttpResponse(
+                        200,
+                        """{"id":700,"title":"Test List","sharing":"public","track_count":2,"tracks":[{"id":10},{"id":20}]}""",
+                    )
+                } else {
+                    SoundCloudService.RawHttpResponse(204, "")
+                }
+            }
+
+            // Unrepost sends DELETE /me/track_reposts/123
+            SoundCloudService.setTrackRepost("55", "123", false)
+            assertEquals("DELETE", captured.last().first)
+            assertTrue(captured.last().second.contains("/me/track_reposts/123"))
+
+            // updatePlaylistTracks sends PUT /playlists/700 with numeric IDs
+            val updated = SoundCloudService.updatePlaylistTracks("700", listOf("10", "20"))
+            assertEquals("700", updated?.id)
+            assertEquals("PUT", captured.last().first)
+            assertTrue(captured.last().second.contains("/playlists/700"))
+            assertTrue(captured.last().third.orEmpty().contains("\"tracks\":[10,20]"))
+
+            // Non-SoundCloud songs fail fast with a clear message instead of returning 0 to 0
+            val ytSong = com.music.bitchord.data.model.Song(
+                videoId = "dQw4w9WgXcQ",
+                title = "Not SC",
+                artist = "Artist",
+                thumbnailUrl = null,
+                fromAutoplay = false,
+            )
+            val addRes = com.music.bitchord.data.soundcloud.SoundCloudRepository.addSongsToPlaylist("700", listOf(ytSong))
+            assertTrue(addRes.isFailure)
+            assertTrue(addRes.exceptionOrNull()?.message.orEmpty().contains("Only SoundCloud tracks"))
         } finally {
             SoundCloudService.webRequestExecutor = prevExecutor
             com.music.bitchord.data.settings.AppSettings.soundCloudOAuthToken.value = prevToken

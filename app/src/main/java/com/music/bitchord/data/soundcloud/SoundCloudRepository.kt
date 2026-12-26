@@ -134,6 +134,19 @@ object SoundCloudRepository {
     private val _sessionExpired = MutableStateFlow(false)
     val sessionExpired: StateFlow<Boolean> = _sessionExpired.asStateFlow()
 
+    private val _pendingChallengeUrl = MutableStateFlow<String?>(null)
+    val pendingChallengeUrl: StateFlow<String?> = _pendingChallengeUrl.asStateFlow()
+
+    fun clearPendingChallenge() {
+        _pendingChallengeUrl.value = null
+    }
+
+    private fun recordChallengeIfPresent(error: Throwable) {
+        if (error is SoundCloudChallengeException && !error.challengeUrl.isNullOrBlank()) {
+            _pendingChallengeUrl.value = error.challengeUrl
+        }
+    }
+
     @Volatile
     var onAuthExpired: (() -> Unit)? = null
 
@@ -219,6 +232,7 @@ object SoundCloudRepository {
     fun clearSessionState() {
         syncedToken = null
         _sessionExpired.value = false
+        _pendingChallengeUrl.value = null
         _me.value = null
         _likedTrackIds.value = emptySet()
         _repostedTrackIds.value = emptySet()
@@ -251,6 +265,7 @@ object SoundCloudRepository {
         try {
             SoundCloudService.setTrackLike(meId, trackId, liked)
         } catch (e: Exception) {
+            recordChallengeIfPresent(e)
             _likedTrackIds.value = prev
             LikeState.set(videoId, if (trackId in prev) LikeStatus.LIKE else LikeStatus.INDIFFERENT)
             com.music.bitchord.data.TrackLog.w("BitChord", "SoundCloud setTrackLike failed: ${e.message}")
@@ -266,6 +281,7 @@ object SoundCloudRepository {
         try {
             SoundCloudService.setTrackRepost(meId, trackId, reposted)
         } catch (e: Exception) {
+            recordChallengeIfPresent(e)
             _repostedTrackIds.value = prev
             com.music.bitchord.data.TrackLog.w("BitChord", "SoundCloud setTrackRepost failed: ${e.message}")
             throw e
@@ -279,6 +295,7 @@ object SoundCloudRepository {
         try {
             SoundCloudService.setPlaylistLike(meId, playlistId, liked)
         } catch (e: Exception) {
+            recordChallengeIfPresent(e)
             _likedPlaylistIds.value = prev
             com.music.bitchord.data.TrackLog.w("BitChord", "SoundCloud setPlaylistLike failed: ${e.message}")
             throw e
@@ -292,6 +309,7 @@ object SoundCloudRepository {
         try {
             SoundCloudService.setFollowUser(userId, follow)
         } catch (e: Exception) {
+            recordChallengeIfPresent(e)
             _followingIds.value = prev
             throw e
         }
@@ -312,8 +330,13 @@ object SoundCloudRepository {
         songs: List<Song> = emptyList(),
     ): Result<UserPlaylist> = runCatching {
         val trackIds = songs.mapNotNull { SoundCloudService.extractTrackId(it.videoId) }
-        val created = SoundCloudService.createPlaylist(title, isPublic, trackIds)
-            ?: error("Could not create SoundCloud playlist")
+        val created = try {
+            SoundCloudService.createPlaylist(title, isPublic, trackIds)
+                ?: error("Could not create SoundCloud playlist")
+        } catch (e: Exception) {
+            recordChallengeIfPresent(e)
+            throw e
+        }
         val up = created.toUserPlaylist()
         _ownedPlaylistIds.value = _ownedPlaylistIds.value + created.id
         _ownedPlaylists.value = listOf(up) + _ownedPlaylists.value.filterNot {
@@ -333,7 +356,12 @@ object SoundCloudRepository {
         val toAdd = addIds.filterNot { it in existingSet }
         val already = addIds.size - toAdd.size
         if (toAdd.isNotEmpty()) {
-            SoundCloudService.updatePlaylistTracks(rawId, existingIds + toAdd)
+            try {
+                SoundCloudService.updatePlaylistTracks(rawId, existingIds + toAdd)
+            } catch (e: Exception) {
+                recordChallengeIfPresent(e)
+                throw e
+            }
         }
         toAdd.size to already
     }
@@ -341,19 +369,34 @@ object SoundCloudRepository {
     suspend fun removeTrackFromPlaylist(playlistId: String, trackIdOrVideoId: String): Result<Unit> = runCatching {
         val rawId = playlistId.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX)
         val trackId = SoundCloudService.extractTrackId(trackIdOrVideoId) ?: trackIdOrVideoId
-        val existingIds = SoundCloudService.playlistTrackIds(rawId)
-        val remaining = existingIds.filterNot { it == trackId }
-        SoundCloudService.updatePlaylistTracks(rawId, remaining)
+        try {
+            val existingIds = SoundCloudService.playlistTrackIds(rawId)
+            val remaining = existingIds.filterNot { it == trackId }
+            SoundCloudService.updatePlaylistTracks(rawId, remaining)
+        } catch (e: Exception) {
+            recordChallengeIfPresent(e)
+            throw e
+        }
     }
 
     suspend fun reorderPlaylist(playlistId: String, orderedTrackIds: List<String>): Result<Unit> = runCatching {
         val rawId = playlistId.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX)
-        SoundCloudService.updatePlaylistTracks(rawId, orderedTrackIds)
+        try {
+            SoundCloudService.updatePlaylistTracks(rawId, orderedTrackIds)
+        } catch (e: Exception) {
+            recordChallengeIfPresent(e)
+            throw e
+        }
     }
 
     suspend fun renamePlaylist(playlistId: String, title: String, isPublic: Boolean? = null): Result<Unit> = runCatching {
         val rawId = playlistId.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX)
-        SoundCloudService.renamePlaylist(rawId, title, isPublic)
+        try {
+            SoundCloudService.renamePlaylist(rawId, title, isPublic)
+        } catch (e: Exception) {
+            recordChallengeIfPresent(e)
+            throw e
+        }
         _ownedPlaylists.value = _ownedPlaylists.value.map {
             if (it.playlistId == SOUNDCLOUD_PLAYLIST_PREFIX + rawId || it.playlistId == rawId) {
                 it.copy(title = title, isPublic = isPublic ?: it.isPublic)
@@ -365,7 +408,12 @@ object SoundCloudRepository {
 
     suspend fun deletePlaylist(playlistId: String): Result<Unit> = runCatching {
         val rawId = playlistId.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX)
-        SoundCloudService.deletePlaylist(rawId)
+        try {
+            SoundCloudService.deletePlaylist(rawId)
+        } catch (e: Exception) {
+            recordChallengeIfPresent(e)
+            throw e
+        }
         _ownedPlaylistIds.value = _ownedPlaylistIds.value - rawId
         _ownedPlaylists.value = _ownedPlaylists.value.filterNot {
             it.playlistId == SOUNDCLOUD_PLAYLIST_PREFIX + rawId || it.playlistId == rawId
@@ -917,13 +965,17 @@ object SoundCloudRepository {
             val createdDef = async { runCatching { SoundCloudService.myCreatedPlaylists(user.id) }.getOrDefault(emptyList()) }
             val likedPlDef = async { runCatching { SoundCloudService.myLikedPlaylists(user.id) }.getOrDefault(emptyList()) }
             val followingDef = async { runCatching { SoundCloudService.myFollowingUsers(user.id) }.getOrDefault(emptyList()) }
-            val repostsDef = async { runCatching { SoundCloudService.playlist("reposts").tracks }.getOrDefault(emptyList()) }
+            val repostsDef = async { runCatching { SoundCloudService.repostsPage(limit = 50) }.getOrNull() }
 
             val likedTracks = likedDef.await()
             val createdPlaylists = createdDef.await()
             val likedPlaylists = likedPlDef.await()
             val following = followingDef.await()
-            val reposts = repostsDef.await()
+            val repostFeed = repostsDef.await()
+            val repostCount = (repostFeed?.tracks?.size ?: 0) + (repostFeed?.playlists?.size ?: 0)
+            val repostArt = repostFeed?.tracks?.firstOrNull { it.artworkUrl != null }?.artworkUrl
+                ?: repostFeed?.playlists?.firstOrNull { it.artworkUrl != null }?.artworkUrl
+                ?: user.avatarUrl
 
             _ownedPlaylistIds.value = createdPlaylists.mapTo(HashSet()) { it.id }
             _ownedPlaylists.value = createdPlaylists.map { it.toUserPlaylist() }
@@ -960,12 +1012,12 @@ object SoundCloudRepository {
                                     ),
                                 )
                             }
-                            if (reposts.isNotEmpty()) {
+                            if (repostCount > 0) {
                                 add(
                                     ShelfItem(
                                         title = "Reposts",
-                                        subtitle = "${reposts.size} tracks",
-                                        thumbnailUrl = reposts.firstOrNull { it.artworkUrl != null }?.artworkUrl ?: user.avatarUrl,
+                                        subtitle = "$repostCount items",
+                                        thumbnailUrl = repostArt,
                                         videoId = null,
                                         browseId = SOUNDCLOUD_PLAYLIST_PREFIX + "reposts",
                                     ),

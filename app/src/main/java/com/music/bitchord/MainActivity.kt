@@ -134,6 +134,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.music.bitchord.auth.DiscordLoginScreen
 import com.music.bitchord.auth.GoogleAccountSession
 import com.music.bitchord.auth.SoundCloudLoginScreen
+import com.music.bitchord.auth.SoundCloudVerificationScreen
 import com.music.bitchord.auth.SpotifyLoginScreen
 import com.music.bitchord.auth.WebSessionMode
 import com.music.bitchord.auth.YouTubeProfile
@@ -638,6 +639,7 @@ private fun BitChordApp(
     val soundCloudOAuthToken by AppSettings.soundCloudOAuthToken.collectAsStateWithLifecycle()
     val soundCloudSignedIn = soundCloudOAuthToken.isNotBlank()
     val soundCloudSessionExpired by SoundCloudRepository.sessionExpired.collectAsStateWithLifecycle()
+    val soundCloudChallengeUrl by SoundCloudRepository.pendingChallengeUrl.collectAsStateWithLifecycle()
     val soundCloudMe by viewModel.soundCloudMe.collectAsStateWithLifecycle()
     LaunchedEffect(soundCloudSessionExpired) {
         if (soundCloudSessionExpired) {
@@ -3450,6 +3452,7 @@ private fun BitChordApp(
                                         },
                                         contentPadding = listPadding,
                                         onSortChange = AppSettings::setLibrarySort,
+                                        soundCloudMode = isSoundCloudCatalog,
                                     )
                                 }
                             } else if (pageRoute == AppRoute.Moods) {
@@ -5976,6 +5979,7 @@ private fun BitChordApp(
                 loading = if (useSoundCloudPicker) false else playlistsLoading,
                 song = target,
                 startCreating = target == null,
+                soundCloud = useSoundCloudPicker,
                 onDismiss = dismiss,
                 onAdd = { picked ->
                     target?.let { song ->
@@ -6019,6 +6023,7 @@ private fun BitChordApp(
                 playlists = if (useSoundCloudAlbumPicker) soundCloudOwnedPlaylists else playlists,
                 loading = if (useSoundCloudAlbumPicker) false else playlistsLoading,
                 song = target.songs.firstOrNull(),
+                soundCloud = useSoundCloudAlbumPicker,
                 headerTitle = target.title,
                 onDismiss = { albumPlaylistTarget = null },
                 onAdd = { picked ->
@@ -7038,6 +7043,40 @@ private fun BitChordApp(
                         onReturnToApp = {
                             showSoundCloudLogin = false
                         },
+                    )
+                }
+            }
+        }
+
+        soundCloudChallengeUrl?.let { challengeUrl ->
+            BackHandler {
+                SoundCloudRepository.clearPendingChallenge()
+            }
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { SoundCloudRepository.clearPendingChallenge() }) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.close),
+                                tint = MaterialTheme.colorScheme.onBackground,
+                            )
+                        }
+                        Text(
+                            "SoundCloud Verification",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                    SoundCloudVerificationScreen(
+                        challengeUrl = challengeUrl,
+                        modifier = Modifier.navigationBarsPadding(),
                     )
                 }
             }

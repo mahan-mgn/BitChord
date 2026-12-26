@@ -258,6 +258,16 @@ data class SoundCloudStream(
     val snipped: Boolean,
 )
 
+open class SoundCloudHttpException(
+    val statusCode: Int,
+    message: String,
+) : IOException(message)
+
+class SoundCloudChallengeException(
+    message: String,
+    val challengeUrl: String? = null,
+) : SoundCloudHttpException(403, message)
+
 class SoundCloudAuthException(message: String) : IOException(message)
 
 /**
@@ -510,6 +520,32 @@ object SoundCloudService {
         }
     }
 
+    private val CHALLENGE_HOST_SUFFIXES = listOf(
+        "captcha-delivery.com",
+        "datadome.co",
+        "soundcloud.com",
+    )
+
+    internal fun isDataDomeBlock(statusCode: Int, rawBody: String?): Boolean {
+        if (statusCode != 403) return false
+        val lower = rawBody?.lowercase(Locale.ROOT).orEmpty()
+        return "captcha-delivery" in lower || "datadome" in lower || "x-dd-" in lower
+    }
+
+    internal fun extractDataDomeChallengeUrl(rawBody: String?): String? {
+        val body = rawBody?.trim().orEmpty()
+        if (body.isEmpty()) return null
+        val candidate = runCatching {
+            val root = json.parseToJsonElement(body) as? JsonObject ?: return@runCatching null
+            root.str("url")?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull() ?: return null
+        val parsed = candidate.toHttpUrlOrNull() ?: return null
+        if (!parsed.scheme.equals("https", ignoreCase = true)) return null
+        val host = parsed.host.lowercase(Locale.ROOT)
+        if (CHALLENGE_HOST_SUFFIXES.none { host == it || host.endsWith(".$it") }) return null
+        return candidate
+    }
+
     internal fun parseApiErrorMessage(statusCode: Int, rawBody: String?): String {
         val body = rawBody?.trim().orEmpty()
         if (body.isNotEmpty()) {
@@ -603,6 +639,12 @@ object SoundCloudService {
             }
             val errorSnippet = responseText.take(300).replace(Regex("""\s+"""), " ")
             TrackLog.w(TAG, "SoundCloud $method $path -> HTTP $statusCode${if (errorSnippet.isNotEmpty()) ": $errorSnippet" else ""}")
+            if (isDataDomeBlock(statusCode, responseText)) {
+                throw SoundCloudChallengeException(
+                    message = parseApiErrorMessage(statusCode, responseText),
+                    challengeUrl = extractDataDomeChallengeUrl(responseText),
+                )
+            }
             if (statusCode == 401 && includeAuth && token.isNotEmpty() && !tokenRefreshed) {
                 val latestSaved = AppSettings.soundCloudOAuthToken.value.trim()
                 if (latestSaved.isNotEmpty() && latestSaved != token) {
@@ -648,7 +690,7 @@ object SoundCloudService {
             if (statusCode == 401) {
                 throw SoundCloudAuthException("SoundCloud authorization failed")
             }
-            throw IOException(parseApiErrorMessage(statusCode, responseText))
+            throw SoundCloudHttpException(statusCode, parseApiErrorMessage(statusCode, responseText))
         }
         throw IOException("SoundCloud request failed after refresh")
     }
@@ -955,24 +997,23 @@ object SoundCloudService {
             val token = AppSettings.soundCloudOAuthToken.value.trim()
             if (token.isEmpty()) throw SoundCloudAuthException("Sign in to SoundCloud to view Reposts")
             val user = resolveCurrentUser()
-            val path = safeCursor ?: "/stream/users/${user.id}/reposts"
-            val params = if (safeCursor != null) emptyMap() else mapOf("limit" to limit.toString(), "linked_partitioning" to "1")
-            val obj = apiGet(path, params, includeAuth = true).jsonObject
-            val (tracks, _) = collectActivity(obj["collection"]?.jsonArray.orEmpty())
-            val nextHref = obj.str("next_href")?.trim()?.takeIf { it.startsWith(API_V2) }
+            val page = repostsPage(cursor = safeCursor, limit = limit)
+            val art = page.tracks.firstOrNull { it.artworkUrl != null }?.artworkUrl
+                ?: page.playlists.firstOrNull { it.artworkUrl != null }?.artworkUrl
+                ?: user.avatarUrl
             return SoundCloudPlaylistPage(
                 playlist = SoundCloudPlaylist(
                     id = "reposts",
                     title = "Reposts",
                     owner = user.name,
                     ownerId = user.id,
-                    artworkUrl = tracks.firstOrNull { it.artworkUrl != null }?.artworkUrl ?: user.avatarUrl,
-                    trackCount = tracks.size,
+                    artworkUrl = art,
+                    trackCount = page.tracks.size,
                     permalinkUrl = "$WEB_ORIGIN/${user.handle}/reposts",
                     isAlbum = false,
-                    tracks = tracks,
+                    tracks = page.tracks,
                 ),
-                nextHref = nextHref,
+                nextHref = page.nextHref,
             )
         }
         if (id == "history") {
@@ -1045,19 +1086,20 @@ object SoundCloudService {
             val token = AppSettings.soundCloudOAuthToken.value.trim()
             if (token.isEmpty()) throw SoundCloudAuthException("Sign in to SoundCloud to view Reposts")
             val user = me()
-            val (tracks, _) = collectActivity(
-                fetchPaged("/stream/users/${user.id}/reposts", includeAuth = true, maxPages = 10),
-            )
+            val page = repostsPage(cursor = null, limit = 200)
+            val art = page.tracks.firstOrNull { it.artworkUrl != null }?.artworkUrl
+                ?: page.playlists.firstOrNull { it.artworkUrl != null }?.artworkUrl
+                ?: user.avatarUrl
             return SoundCloudPlaylist(
                 id = "reposts",
                 title = "Reposts",
                 owner = user.name,
                 ownerId = user.id,
-                artworkUrl = tracks.firstOrNull { it.artworkUrl != null }?.artworkUrl ?: user.avatarUrl,
-                trackCount = tracks.size,
+                artworkUrl = art,
+                trackCount = page.tracks.size,
                 permalinkUrl = "$WEB_ORIGIN/${user.handle}/reposts",
                 isAlbum = false,
-                tracks = tracks,
+                tracks = page.tracks,
             )
         }
         if (id == "history") {
@@ -1112,14 +1154,69 @@ object SoundCloudService {
         val playlists = ArrayList<SoundCloudPlaylist>()
         for (el in collection) {
             val obj = el as? JsonObject ?: continue
-            obj["track"]?.let(::parseTrack)?.let { track ->
+            val kind = obj.str("kind")
+            val trackObj = obj["track"] ?: if (kind == "track") obj else null
+            trackObj?.let(::parseTrack)?.let { track ->
                 if (seenTracks.add(track.id)) tracks += track
             }
-            obj["playlist"]?.let { parsePlaylist(it, hydrate = false) }?.let { playlist ->
+            val playlistObj = obj["playlist"]
+                ?: if (kind == "playlist" || kind == "system-playlist") obj else null
+            playlistObj?.let { parsePlaylist(it, hydrate = false) }?.let { playlist ->
                 if (seenPlaylists.add(playlist.id)) playlists += playlist
             }
         }
         return tracks to playlists
+    }
+
+    suspend fun repostsPage(cursor: String? = null, limit: Int = 50): SoundCloudFeedPage {
+        val token = AppSettings.soundCloudOAuthToken.value.trim()
+        if (token.isEmpty()) throw SoundCloudAuthException("Sign in to SoundCloud to view Reposts")
+        val user = resolveCurrentUser()
+        val safeCursor = cursor?.trim()?.takeIf { it.startsWith(API_V2) }
+        val streamResult = runCatching {
+            val path = safeCursor ?: "/stream/users/${user.id}/reposts"
+            val params = if (safeCursor != null) emptyMap() else mapOf("limit" to limit.toString(), "linked_partitioning" to "1")
+            apiGet(path, params, includeAuth = true).jsonObject
+        }.getOrElse { err ->
+            if (err is SoundCloudAuthException || err is kotlinx.coroutines.CancellationException) throw err
+            null
+        }
+        val (streamTracks, streamPlaylists) = collectActivity(streamResult?.get("collection")?.jsonArray.orEmpty())
+        val nextHref = streamResult?.str("next_href")?.trim()?.takeIf { it.startsWith(API_V2) }
+        if (safeCursor != null) {
+            return SoundCloudFeedPage(tracks = streamTracks, playlists = streamPlaylists, nextHref = nextHref)
+        }
+
+        // Fallback/merge with /me/track_reposts/ids and /me/playlist_reposts/ids so
+        // reposted tracks/albums/playlists appear even when /stream/users/:id/reposts lags or returns empty.
+        val seenTrackIds = streamTracks.mapTo(HashSet()) { it.id }
+        val mergedTracks = ArrayList(streamTracks)
+        val repostedTrackIds = runCatching { myRepostedTrackIds() }.getOrDefault(emptySet())
+        val missingTrackIds = repostedTrackIds.filter { it !in seenTrackIds }.take(100)
+        for (batch in missingTrackIds.chunked(50)) {
+            val arr = runCatching {
+                apiGet("/tracks", mapOf("ids" to batch.joinToString(",")), includeAuth = true).jsonArray
+            }.getOrNull() ?: continue
+            for (el in arr) {
+                parseTrack(el)?.let { track ->
+                    if (seenTrackIds.add(track.id)) mergedTracks += track
+                }
+            }
+        }
+
+        val seenPlaylistIds = streamPlaylists.mapTo(HashSet()) { it.id }
+        val mergedPlaylists = ArrayList(streamPlaylists)
+        val repostedPlaylistIds = runCatching { myRepostedPlaylistIds() }.getOrDefault(emptySet())
+        val missingPlaylistIds = repostedPlaylistIds.filter { it !in seenPlaylistIds }.take(20)
+        for (pid in missingPlaylistIds) {
+            val pl = runCatching {
+                val obj = apiGet("/playlists/${encodePathSegment(pid)}", includeAuth = true).jsonObject
+                parsePlaylist(obj, hydrate = false)
+            }.getOrNull() ?: continue
+            if (seenPlaylistIds.add(pl.id)) mergedPlaylists += pl
+        }
+
+        return SoundCloudFeedPage(tracks = mergedTracks, playlists = mergedPlaylists, nextHref = nextHref)
     }
 
     suspend fun userProfile(userId: String): SoundCloudUserProfile = coroutineScope {
@@ -1294,6 +1391,13 @@ object SoundCloudService {
         val token = AppSettings.soundCloudOAuthToken.value.trim()
         if (token.isEmpty()) return emptySet()
         val obj = apiGet("/me/track_reposts/ids", mapOf("limit" to "5000", "linked_partitioning" to "1"), includeAuth = true).jsonObject
+        return obj["collection"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content.takeIf(String::isNotBlank) }?.toSet().orEmpty()
+    }
+
+    suspend fun myRepostedPlaylistIds(): Set<String> {
+        val token = AppSettings.soundCloudOAuthToken.value.trim()
+        if (token.isEmpty()) return emptySet()
+        val obj = apiGet("/me/playlist_reposts/ids", mapOf("limit" to "5000", "linked_partitioning" to "1"), includeAuth = true).jsonObject
         return obj["collection"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content.takeIf(String::isNotBlank) }?.toSet().orEmpty()
     }
 
@@ -1661,7 +1765,13 @@ object SoundCloudService {
 
     suspend fun setTrackLike(meId: String, trackId: String, liked: Boolean) {
         val method = if (liked) "PUT" else "DELETE"
-        apiRequest(method, "/users/$meId/track_likes/$trackId", includeAuth = true)
+        try {
+            apiRequest(method, "/users/$meId/track_likes/$trackId", includeAuth = true)
+        } catch (e: SoundCloudHttpException) {
+            // Unliking a track that is already absent from likes returns 404 {}.
+            if (!liked && e.statusCode == 404) return
+            throw e
+        }
     }
 
     suspend fun setTrackRepost(meId: String, trackId: String, reposted: Boolean) {

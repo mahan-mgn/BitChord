@@ -526,7 +526,10 @@ fun SoundCloudBehindTrackScreen(
                                     onRequireSignIn()
                                 } else {
                                     scope.launch {
-                                        SoundCloudRepository.setTrackLike(currentTrack.id, !isLiked)
+                                        SoundCloudRepository.setTrackLike(currentTrack.id, !isLiked).onFailure { err ->
+                                            val msg = err.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.failed)
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 }
                             },
@@ -541,16 +544,22 @@ fun SoundCloudBehindTrackScreen(
                                     onRequireSignIn()
                                 } else {
                                     scope.launch {
-                                        SoundCloudRepository.setTrackRepost(currentTrack.id, !isReposted).onSuccess {
-                                            Toast.makeText(
-                                                context,
-                                                context.getString(
-                                                    if (isReposted) R.string.soundcloud_repost_removed
-                                                    else R.string.soundcloud_repost_added,
-                                                ),
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                        }
+                                        SoundCloudRepository.setTrackRepost(currentTrack.id, !isReposted).fold(
+                                            onSuccess = {
+                                                Toast.makeText(
+                                                    context,
+                                                    context.getString(
+                                                        if (isReposted) R.string.soundcloud_repost_removed
+                                                        else R.string.soundcloud_repost_added,
+                                                    ),
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            },
+                                            onFailure = { err ->
+                                                val msg = err.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.failed)
+                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            },
+                                        )
                                     }
                                 }
                             },

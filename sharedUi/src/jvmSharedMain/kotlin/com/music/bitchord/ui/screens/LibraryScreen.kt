@@ -460,6 +460,7 @@ fun LibraryGridPage(
     onNewPlaylist: (() -> Unit)? = null,
     /** Changes the sort from the page's own sort control, on the Playlists and Albums pages. */
     onSortChange: ((LibrarySort) -> Unit)? = null,
+    soundCloudMode: Boolean = false,
 ) {
     // Re-read live rather than trusting [shelf] to already be sorted: this page
     // is opened from a snapshot (see `AppRoute.LibraryShowAll`), and a
@@ -483,6 +484,7 @@ fun LibraryGridPage(
             contentPadding = contentPadding,
             modifier = modifier,
             onNewPlaylist = onNewPlaylist,
+            soundCloudMode = soundCloudMode,
         )
         return
     }
@@ -501,7 +503,9 @@ fun LibraryGridPage(
                     NewShelfCard(
                         icon = BitChordIcons.Plus,
                         label = stringResource(Res.string.new_playlist),
-                        subtitle = stringResource(Res.string.saved_to_youtube_music),
+                        subtitle = stringResource(
+                            if (soundCloudMode) Res.string.saved_to_soundcloud else Res.string.saved_to_youtube_music,
+                        ),
                         onClick = onNewPlaylist,
                         modifier = Modifier.fillMaxWidth(),
                     )
