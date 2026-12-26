@@ -111,6 +111,7 @@ internal fun extractSoundCloudOAuthToken(excludeToken: String? = null): String? 
 
 fun clearSoundCloudWebSession() {
     SoundCloudToken.resetCooldown()
+    SoundCloudWebBridge.reset()
     val cookies = CookieManager.getInstance()
     for (url in SOUNDCLOUD_COOKIE_URLS) {
         val names = cookies.getCookie(url)?.split(";")

@@ -217,7 +217,8 @@ fun SongActionsMenu(
     val liked = likeStatus == LikeStatus.LIKE
     val disliked = likeStatus == LikeStatus.DISLIKE
     // This is about the rating identity, not whether local bytes exist.
-    val isOffline = song.usesDeviceLikes(signedIn)
+    val isSignedInSoundCloud = signedIn && com.music.bitchord.data.soundcloud.SoundCloudService.isSoundCloudTrack(song.videoId)
+    val isOffline = song.usesDeviceLikes(signedIn) && !isSignedInSoundCloud
 
     val rows: @Composable ColumnScope.() -> Unit = {
         // Groups are drawn as they turn out to have something in them, and the

@@ -17,6 +17,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -69,7 +70,16 @@ class SoundCloudTest {
         assertEquals("src:soundcloud::2054032840", song.videoId)
         assertEquals("3:34", song.durationText)
         assertEquals("HIGH", song.sourceQuality)
+        assertNull(song.albumName)
         assertEquals("soundcloud" to "2054032840", SourceRegistry.parseTrackKey(song.videoId))
+
+        val withPublisherAlbum = track.copy(
+            publisherMetadata = com.music.bitchord.data.soundcloud.SoundCloudPublisherMetadata(
+                albumTitle = "Midnight Signals",
+            ),
+        ).toSong()
+        assertEquals("Midnight Signals", withPublisherAlbum.albumName)
+        assertEquals("Album Override", track.toSong(albumNameOverride = "Album Override").albumName)
 
         val preview = track.copy(snipped = true).toSong()
         assertEquals("PREVIEW", preview.sourceQuality)
@@ -848,5 +858,54 @@ class SoundCloudTest {
         assertEquals(listOf("synthwave", "lo-fi hip hop", "ambient"), parseSoundCloudTags(track.tagList))
         assertEquals("Creative Commons BY-NC-SA", formatSoundCloudLicense(track.license))
         assertEquals("All Rights Reserved", formatSoundCloudLicense("all-rights-reserved"))
+    }
+
+    @Test
+    fun authenticatedWrites_routeThroughWebRequestExecutorWithAuthAndPayload() = runBlocking {
+        val prevToken = com.music.bitchord.data.settings.AppSettings.soundCloudOAuthToken.value
+        val prevClientId = com.music.bitchord.data.settings.AppSettings.soundCloudClientId.value
+        val prevFetchedAt = com.music.bitchord.data.settings.AppSettings.soundCloudClientIdFetchedAt.value
+        val prevExecutor = SoundCloudService.webRequestExecutor
+        val captured = mutableListOf<Triple<String, String, Pair<Map<String, String>, String?>>>()
+        try {
+            com.music.bitchord.data.settings.AppSettings.soundCloudOAuthToken.value = "test-token"
+            com.music.bitchord.data.settings.AppSettings.soundCloudClientId.value = "12345678901234567890123456789012"
+            com.music.bitchord.data.settings.AppSettings.soundCloudClientIdFetchedAt.value = System.currentTimeMillis()
+            SoundCloudService.webRequestExecutor = { method, url, headers, body ->
+                captured += Triple(method, url, headers to body)
+                if (method == "POST") {
+                    SoundCloudService.RawHttpResponse(
+                        201,
+                        """{"id":999,"title":"My Set","sharing":"public","track_count":1,"tracks":[{"id":123}]}""",
+                    )
+                } else {
+                    SoundCloudService.RawHttpResponse(204, "")
+                }
+            }
+
+            SoundCloudService.setTrackLike("55", "123", true)
+            SoundCloudService.setTrackRepost("55", "123", true)
+            val created = SoundCloudService.createPlaylist("My Set", isPublic = true, trackIds = listOf("123"))
+
+            assertEquals("999", created?.id)
+            assertEquals(3, captured.size)
+            assertEquals("PUT", captured[0].first)
+            assertTrue(captured[0].second.contains("/users/55/track_likes/123"))
+            assertEquals("OAuth test-token", captured[0].third.first["Authorization"])
+
+            assertEquals("PUT", captured[1].first)
+            assertTrue(captured[1].second.contains("/me/track_reposts/123"))
+
+            assertEquals("POST", captured[2].first)
+            assertTrue(captured[2].second.contains("/playlists"))
+            assertEquals("application/json; charset=utf-8", captured[2].third.first["Content-Type"])
+            assertTrue(captured[2].third.second.orEmpty().contains("\"title\":\"My Set\""))
+            assertTrue(captured[2].third.second.orEmpty().contains("\"tracks\":[123]"))
+        } finally {
+            SoundCloudService.webRequestExecutor = prevExecutor
+            com.music.bitchord.data.settings.AppSettings.soundCloudOAuthToken.value = prevToken
+            com.music.bitchord.data.settings.AppSettings.soundCloudClientId.value = prevClientId
+            com.music.bitchord.data.settings.AppSettings.soundCloudClientIdFetchedAt.value = prevFetchedAt
+        }
     }
 }

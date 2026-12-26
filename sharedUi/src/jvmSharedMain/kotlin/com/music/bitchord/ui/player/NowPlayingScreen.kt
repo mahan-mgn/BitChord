@@ -1001,6 +1001,8 @@ fun NowPlayingScreen(
     queueAutoMixControl: (@Composable (Modifier) -> Unit)? = null,
     onOpenMenu: () -> Unit,
     onOpenAlbum: (String) -> Unit,
+    /** Opens a SoundCloud track's Behind this track page from the player title. */
+    onOpenBehindThisTrack: ((trackId: String, title: String) -> Unit)? = null,
     /**
      * Opens an artist's page. [browseId] is null for anyone but the lead credit:
      * a track carries a channel id for its main artist and nothing for the rest,
@@ -2893,6 +2895,7 @@ fun NowPlayingScreen(
                                     onToggleLike = onToggleLike,
                                     onOpenMenu = onOpenMenu,
                                     onOpenAlbum = onOpenAlbum,
+                                    onOpenBehindThisTrack = onOpenBehindThisTrack,
                                     onOpenArtist = onOpenArtist,
                                     iconSize = 25.dp,
                                 )
@@ -4604,9 +4607,10 @@ fun NowPlayingScreen(
                                                 null
                                             },
                                             onOverflowChange = { titleOverflowing = it },
-                                            // Only the tracks YouTube hands us a browse id for
-                                            // lead anywhere; the rest stay plain text.
-                                            modifier = Modifier.opensPage(song.albumId, onOpenAlbum),
+                                            // SoundCloud tracks open Behind this track; otherwise
+                                            // only the tracks YouTube hands us a browse id for lead
+                                            // anywhere, and the rest stay plain text.
+                                            modifier = Modifier.opensSongTitle(song, onOpenAlbum, onOpenBehindThisTrack),
                                         )
                                         ArtistCreditsMarquee(
                                             text = song.artist,

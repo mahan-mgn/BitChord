@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -219,6 +221,7 @@ fun SoundCloudBehindTrackScreen(
     onRequireSignIn: () -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -366,9 +369,9 @@ fun SoundCloudBehindTrackScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            top = contentPadding.calculateTopPadding(),
             bottom = contentPadding.calculateBottomPadding() + 24.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -385,7 +388,12 @@ fun SoundCloudBehindTrackScreen(
                             1f to surfaceColor.copy(alpha = 0f),
                         ),
                     )
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = contentPadding.calculateTopPadding() + 12.dp,
+                        bottom = 12.dp,
+                    ),
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),

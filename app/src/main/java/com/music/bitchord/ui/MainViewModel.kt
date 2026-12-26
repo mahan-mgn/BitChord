@@ -1689,14 +1689,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (!SoundCloudRepository.isSignedIn()) return
             val playlistId = browseId.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX)
             viewModelScope.launch {
-                SoundCloudRepository.removeTrackFromPlaylist(playlistId, song.videoId).onSuccess {
-                    _detailStack.value = _detailStack.value.map { page ->
-                        val songs = (page.songs as? UiState.Success)?.data
-                        if (page.browseId != browseId || songs == null) page
-                        else page.copy(songs = UiState.Success(songs.filterNot { it.videoId == song.videoId }))
-                    }
-                    markSoundCloudLibraryStale()
-                }
+                SoundCloudRepository.removeTrackFromPlaylist(playlistId, song.videoId).fold(
+                    onSuccess = {
+                        _detailStack.value = _detailStack.value.map { page ->
+                            val songs = (page.songs as? UiState.Success)?.data
+                            if (page.browseId != browseId || songs == null) page
+                            else page.copy(songs = UiState.Success(songs.filterNot { it.videoId == song.videoId }))
+                        }
+                        markSoundCloudLibraryStale()
+                    },
+                    onFailure = { err ->
+                        val msg = err.message?.takeIf { it.isNotBlank() } ?: text(R.string.failed)
+                        android.widget.Toast.makeText(getApplication<Application>(), msg, android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                )
             }
             return
         }
@@ -1846,31 +1852,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val visibilityChanged = isPublic != null && isPublic != (playlist.isPublic ?: true)
             if (name.isBlank() || (name == playlist.title && !visibilityChanged)) return
             viewModelScope.launch {
-                SoundCloudRepository.renamePlaylist(playlist.playlistId, name, isPublic).onSuccess {
-                    val effectivePublic = isPublic ?: playlist.isPublic
-                    editSoundCloudPlaylistShelf { items ->
-                        items.map {
-                            if (it.browseId == playlist.browseId) {
-                                val nextSub = if (effectivePublic == false && !it.subtitle.contains("Private")) {
-                                    listOfNotNull(it.subtitle.takeIf { s -> s.isNotBlank() }, "Private").joinToString(" · ")
-                                } else if (effectivePublic == true) {
-                                    it.subtitle.split(" · ").filterNot { part -> part == "Private" }.joinToString(" · ")
-                                } else it.subtitle
-                                it.copy(title = name, subtitle = nextSub)
-                            } else it
+                SoundCloudRepository.renamePlaylist(playlist.playlistId, name, isPublic).fold(
+                    onSuccess = {
+                        val effectivePublic = isPublic ?: playlist.isPublic
+                        editSoundCloudPlaylistShelf { items ->
+                            items.map {
+                                if (it.browseId == playlist.browseId) {
+                                    val nextSub = if (effectivePublic == false && !it.subtitle.contains("Private")) {
+                                        listOfNotNull(it.subtitle.takeIf { s -> s.isNotBlank() }, "Private").joinToString(" · ")
+                                    } else if (effectivePublic == true) {
+                                        it.subtitle.split(" · ").filterNot { part -> part == "Private" }.joinToString(" · ")
+                                    } else it.subtitle
+                                    it.copy(title = name, subtitle = nextSub)
+                                } else it
+                            }
                         }
-                    }
-                    _detailStack.value = _detailStack.value.map { page ->
-                        if (page.browseId == playlist.browseId) {
-                            val nextSub = if (effectivePublic == false && !page.subtitle.contains("Private")) {
-                                listOfNotNull(page.subtitle.takeIf { s -> s.isNotBlank() }, "Private").joinToString(" · ")
-                            } else if (effectivePublic == true) {
-                                page.subtitle.split(" · ").filterNot { part -> part == "Private" }.joinToString(" · ")
-                            } else page.subtitle
-                            page.copy(title = name, subtitle = nextSub)
-                        } else page
-                    }
-                }
+                        _detailStack.value = _detailStack.value.map { page ->
+                            if (page.browseId == playlist.browseId) {
+                                val nextSub = if (effectivePublic == false && !page.subtitle.contains("Private")) {
+                                    listOfNotNull(page.subtitle.takeIf { s -> s.isNotBlank() }, "Private").joinToString(" · ")
+                                } else if (effectivePublic == true) {
+                                    page.subtitle.split(" · ").filterNot { part -> part == "Private" }.joinToString(" · ")
+                                } else page.subtitle
+                                page.copy(title = name, subtitle = nextSub)
+                            } else page
+                        }
+                    },
+                    onFailure = { err ->
+                        val msg = err.message?.takeIf { it.isNotBlank() } ?: text(R.string.failed)
+                        android.widget.Toast.makeText(getApplication<Application>(), msg, android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                )
             }
             return
         }
@@ -1965,13 +1977,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (playlist.browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX)) {
             if (!SoundCloudRepository.isSignedIn()) return
             viewModelScope.launch {
-                SoundCloudRepository.deletePlaylist(playlist.playlistId).onSuccess {
-                    editSoundCloudPlaylistShelf { items ->
-                        items.filterNot { it.browseId == playlist.browseId }
-                    }
-                    _detailStack.value = _detailStack.value.filterNot { it.browseId == playlist.browseId }
-                    navigator.onDetailStackShrunk(_detailStack.value.size)
-                }
+                SoundCloudRepository.deletePlaylist(playlist.playlistId).fold(
+                    onSuccess = {
+                        editSoundCloudPlaylistShelf { items ->
+                            items.filterNot { it.browseId == playlist.browseId }
+                        }
+                        _detailStack.value = _detailStack.value.filterNot { it.browseId == playlist.browseId }
+                        navigator.onDetailStackShrunk(_detailStack.value.size)
+                    },
+                    onFailure = { err ->
+                        val msg = err.message?.takeIf { it.isNotBlank() } ?: text(R.string.failed)
+                        android.widget.Toast.makeText(getApplication<Application>(), msg, android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                )
             }
             return
         }

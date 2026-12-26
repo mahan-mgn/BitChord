@@ -561,6 +561,8 @@ internal fun LandscapeCredits(
     onToggleLike: () -> Unit,
     onOpenMenu: () -> Unit,
     onOpenAlbum: (String) -> Unit,
+    /** Opens a SoundCloud track's Behind this track page from the player title. */
+    onOpenBehindThisTrack: ((trackId: String, title: String) -> Unit)? = null,
     /** Null browse id for anyone but the lead credit — see [NowPlayingScreen]. */
     onOpenArtist: (browseId: String?, name: String) -> Unit,
     modifier: Modifier = Modifier,
@@ -587,7 +589,7 @@ internal fun LandscapeCredits(
                     } else {
                         null
                     },
-                    modifier = Modifier.opensPage(song.albumId, onOpenAlbum),
+                    modifier = Modifier.opensSongTitle(song, onOpenAlbum, onOpenBehindThisTrack),
                 )
                 Spacer(Modifier.height(2.dp))
                 ArtistCreditsMarquee(

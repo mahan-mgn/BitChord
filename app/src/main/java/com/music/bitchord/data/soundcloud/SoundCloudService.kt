@@ -161,7 +161,7 @@ data class SoundCloudTrack(
             artist = artist,
             artistId = scArtistBrowseId,
             artists = artistRefs,
-            albumName = albumNameOverride ?: genre?.takeIf { it.isNotBlank() },
+            albumName = albumNameOverride ?: publisherMetadata?.albumTitle?.takeIf { it.isNotBlank() },
             thumbnailUrl = artworkUrl,
             durationText = durationSec?.takeIf { it > 0 }?.let { sec ->
                 String.format(Locale.ROOT, "%d:%02d", sec / 60, sec % 60)
@@ -293,6 +293,8 @@ object SoundCloudService {
     @Volatile
     private var cachedClientIdAt: Long = 0L
 
+    data class RawHttpResponse(val code: Int, val body: String)
+
     /**
      * Installed by the Android application layer to refresh an expired/rotated
      * SoundCloud `oauth_token` from WebView cookies or a silent WebView load
@@ -300,6 +302,24 @@ object SoundCloudService {
      */
     @Volatile
     var tokenRefresher: (suspend (failedToken: String) -> String?)? = null
+
+    /**
+     * Installed by the Android application layer to execute authenticated
+     * SoundCloud write requests (`POST`, `PUT`, `DELETE`) inside the signed-in
+     * `soundcloud.com` WebView session so cookies and browser transport match
+     * the real web app.
+     */
+    @Volatile
+    var webRequestExecutor: (suspend (
+        method: String,
+        url: String,
+        headers: Map<String, String>,
+        body: String?,
+    ) -> RawHttpResponse?)? = null
+
+    /** Optional User-Agent provider matching [webRequestExecutor] (used for follow signatures). */
+    @Volatile
+    var webUserAgentProvider: (() -> String?)? = null
 
     private val trackCache = BoundedLruMap<String, SoundCloudTrack>(500)
     private val userCache = BoundedLruMap<String, SoundCloudUser>(250)
@@ -527,6 +547,7 @@ object SoundCloudService {
         includeAuth: Boolean = true,
         bodyJson: String? = null,
         formParams: Map<String, String>? = null,
+        preferWebSession: Boolean = method != "GET",
     ): JsonElement? = withContext(Dispatchers.IO) {
         var token = if (includeAuth) AppSettings.soundCloudOAuthToken.value.trim() else ""
         if (method != "GET" && token.isEmpty()) {
@@ -539,31 +560,43 @@ object SoundCloudService {
             val urlBuilder = (if (path.startsWith("http")) path else "$API_V2$path").toHttpUrl().newBuilder()
                 .setQueryParameter("client_id", clientId)
             params.forEach { (k, v) -> urlBuilder.setQueryParameter(k, v) }
-            val body: RequestBody? = when {
-                method == "GET" || method == "DELETE" -> null
-                formParams != null -> FormBody.Builder().apply {
-                    formParams.forEach { (k, v) -> add(k, v) }
-                }.build()
-                bodyJson != null -> bodyJson.toRequestBody(JSON_MEDIA)
-                else -> EMPTY_REQUEST_BODY
+            val builtUrl = urlBuilder.build()
+            val serializedForm = formParams?.entries?.joinToString("&") { (k, v) ->
+                "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
             }
-            val req = Request.Builder()
-                .url(urlBuilder.build())
-                .method(method, body)
-                .header("User-Agent", USER_AGENT)
-                .header("Accept", "application/json")
-                .header("Origin", WEB_ORIGIN)
-                .header("Referer", "$WEB_ORIGIN/")
-                .apply {
-                    if (token.isNotEmpty()) header("Authorization", "OAuth $token")
+            val webExecutor = if (preferWebSession && includeAuth && token.isNotEmpty()) webRequestExecutor else null
+            val rawResponse: RawHttpResponse = if (webExecutor != null) {
+                val webHeaders = buildMap {
+                    put("Accept", "application/json")
+                    put("Authorization", "OAuth $token")
+                    when {
+                        formParams != null -> put("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                        bodyJson != null -> put("Content-Type", "application/json; charset=utf-8")
+                    }
                 }
-                .build()
-            val statusCode: Int
-            val responseText: String
-            Http.transportClient.newCall(req).execute().use { response ->
-                statusCode = response.code
-                responseText = response.body?.string().orEmpty().trim()
+                val webBody = when {
+                    method == "GET" || method == "DELETE" -> null
+                    serializedForm != null -> serializedForm
+                    else -> bodyJson
+                }
+                val fromWeb = try {
+                    webExecutor(method, builtUrl.toString(), webHeaders, webBody)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    TrackLog.w(TAG, "SoundCloud web bridge threw for $method $path: ${e.message}")
+                    null
+                }
+                if (fromWeb != null) {
+                    RawHttpResponse(fromWeb.code, fromWeb.body.trim())
+                } else {
+                    executeOkHttp(method, builtUrl, token, bodyJson, formParams)
+                }
+            } else {
+                executeOkHttp(method, builtUrl, token, bodyJson, formParams)
             }
+            val statusCode = rawResponse.code
+            val responseText = rawResponse.body
             if (statusCode in 200..299) {
                 if (responseText.isEmpty()) return@withContext null
                 return@withContext runCatching { json.parseToJsonElement(responseText) }.getOrNull()
@@ -618,6 +651,37 @@ object SoundCloudService {
             throw IOException(parseApiErrorMessage(statusCode, responseText))
         }
         throw IOException("SoundCloud request failed after refresh")
+    }
+
+    private fun executeOkHttp(
+        method: String,
+        url: okhttp3.HttpUrl,
+        token: String,
+        bodyJson: String?,
+        formParams: Map<String, String>?,
+    ): RawHttpResponse {
+        val body: RequestBody? = when {
+            method == "GET" || method == "DELETE" -> null
+            formParams != null -> FormBody.Builder().apply {
+                formParams.forEach { (k, v) -> add(k, v) }
+            }.build()
+            bodyJson != null -> bodyJson.toRequestBody(JSON_MEDIA)
+            else -> EMPTY_REQUEST_BODY
+        }
+        val req = Request.Builder()
+            .url(url)
+            .method(method, body)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json")
+            .header("Origin", WEB_ORIGIN)
+            .header("Referer", "$WEB_ORIGIN/")
+            .apply {
+                if (token.isNotEmpty()) header("Authorization", "OAuth $token")
+            }
+            .build()
+        return Http.transportClient.newCall(req).execute().use { response ->
+            RawHttpResponse(response.code, response.body?.string().orEmpty().trim())
+        }
     }
 
     private suspend fun apiGet(
@@ -1290,7 +1354,7 @@ object SoundCloudService {
             val ctx = contextUrn?.trim()?.takeIf { it.isNotEmpty() }
             if (ctx != null) put("context_urn", ctx)
         }
-        apiRequest("POST", "/me/play-history", includeAuth = true, bodyJson = body.toString())
+        apiRequest("POST", "/me/play-history", includeAuth = true, bodyJson = body.toString(), preferWebSession = false)
         return true
     }
 
@@ -1658,7 +1722,8 @@ object SoundCloudService {
         }
         val meUser = me()
         val clientId = getClientId(forceRefresh = false)
-        val sig = computeFollowSignature(meUser.id, userId, clientId, USER_AGENT)
+        val ua = webUserAgentProvider?.invoke()?.takeIf { it.isNotBlank() } ?: USER_AGENT
+        val sig = computeFollowSignature(meUser.id, userId, clientId, ua)
         apiRequest(method, "/me/followings/$userId", params = mapOf("signature" to sig), includeAuth = true)
     }
 

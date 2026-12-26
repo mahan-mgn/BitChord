@@ -325,7 +325,9 @@ object SoundCloudRepository {
     suspend fun addSongsToPlaylist(playlistId: String, songs: List<Song>): Result<Pair<Int, Int>> = runCatching {
         val rawId = playlistId.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX)
         val addIds = songs.mapNotNull { SoundCloudService.extractTrackId(it.videoId) }
-        if (addIds.isEmpty()) return@runCatching 0 to 0
+        if (addIds.isEmpty()) {
+            throw IllegalArgumentException("Only SoundCloud tracks can be added to a SoundCloud playlist")
+        }
         val existingIds = SoundCloudService.playlistTrackIds(rawId)
         val existingSet = existingIds.toHashSet()
         val toAdd = addIds.filterNot { it in existingSet }
@@ -1026,7 +1028,7 @@ object SoundCloudRepository {
             details.license?.takeIf { it.isNotBlank() }?.let { add(SongCredit("License", listOf(it))) }
         }
         return SongInfo(
-            album = details.labelName ?: details.genre ?: song.albumName,
+            album = details.publisherMetadata?.albumTitle ?: song.albumName ?: details.labelName,
             releaseDate = details.createdAt,
             views = details.playbackCount?.toString(),
             likes = details.likesCount?.toString(),

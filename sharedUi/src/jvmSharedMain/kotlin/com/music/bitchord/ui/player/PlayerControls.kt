@@ -143,6 +143,7 @@ import com.music.bitchord.data.listentogether.PartyMember
 import com.music.bitchord.data.settings.TrackAnalysisState
 import com.music.bitchord.data.settings.AudioQuality
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.sources.SourceTrackKeys
 import com.music.bitchord.playback.AutoMixVisualPhase
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -1983,6 +1984,33 @@ internal fun Modifier.opensPage(browseId: String?, onOpen: (String) -> Unit): Mo
     } else {
         clip(LinkPressShape).clickable { onOpen(browseId) }
     }
+
+/**
+ * Title click destination in Now Playing: SoundCloud tracks open their
+ * Behind this track page when supported; other tracks open their album page.
+ */
+internal fun Modifier.opensSongTitle(
+    song: Song,
+    onOpenAlbum: (String) -> Unit,
+    onOpenBehindThisTrack: ((trackId: String, title: String) -> Unit)? = null,
+): Modifier {
+    val scTrackId = if (onOpenBehindThisTrack != null) {
+        SourceTrackKeys.parse(song.videoId)
+            ?.takeIf { (configId, trackId) ->
+                configId == SOUNDCLOUD_SOURCE_ID && trackId.isNotBlank()
+            }
+            ?.second
+    } else {
+        null
+    }
+    return if (scTrackId != null && onOpenBehindThisTrack != null) {
+        clip(LinkPressShape).clickable { onOpenBehindThisTrack(scTrackId, song.title) }
+    } else {
+        opensPage(song.albumId, onOpenAlbum)
+    }
+}
+
+private const val SOUNDCLOUD_SOURCE_ID = "soundcloud"
 
 /**
  * The press shape of anything in the player that links somewhere.

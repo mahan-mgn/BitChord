@@ -216,8 +216,15 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // one to hand — see SpotifyToken's doc for why.
         SpotifyToken.init(this)
         com.music.bitchord.auth.SoundCloudToken.init(this)
+        com.music.bitchord.auth.SoundCloudWebBridge.init(this)
         com.music.bitchord.data.soundcloud.SoundCloudService.tokenRefresher = { failedToken ->
             com.music.bitchord.auth.SoundCloudToken.refresh(failedToken)
+        }
+        com.music.bitchord.data.soundcloud.SoundCloudService.webRequestExecutor = { method, url, headers, body ->
+            com.music.bitchord.auth.SoundCloudWebBridge.execute(method, url, headers, body)
+        }
+        com.music.bitchord.data.soundcloud.SoundCloudService.webUserAgentProvider = {
+            com.music.bitchord.auth.SoundCloudWebBridge.userAgent()
         }
         // A sideloaded update is just a new APK over the old one, so app data —
         // including whatever the old build left in the image cache — survives

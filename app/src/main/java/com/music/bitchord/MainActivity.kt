@@ -1147,21 +1147,26 @@ private fun BitChordApp(
     val offlinePlaylistGroups = remember(offlinePlaylists) { offlinePlaylists.map { it.toGroup() } }
     val likeStatusOf: (Song) -> LikeStatus = { song ->
         val uri = song.localUri
+        val isSc = SoundCloudService.isSoundCloudTrack(song.videoId)
+        val useDeviceLikes = song.usesDeviceLikes(
+            if (isSc) soundCloudSignedIn else signedIn,
+        ) && !(isSc && soundCloudSignedIn)
         when {
-            // Device files and downloaded non-YouTube sources use the offline liked list.
-            song.usesDeviceLikes(
-                if (SoundCloudService.isSoundCloudTrack(song.videoId)) soundCloudSignedIn else signedIn,
-            ) ->
+            // Device files and downloaded non-YouTube sources use the offline liked list,
+            // except signed-in SoundCloud tracks which sync with the SoundCloud account.
+            useDeviceLikes ->
                 if (uri != null && uri in offlineLiked) LikeStatus.LIKE else LikeStatus.INDIFFERENT
             else -> likeStatuses[song.videoId] ?: LikeStatus.INDIFFERENT
         }
     }
     val toggleLikeOf: (Song) -> Unit = { song ->
+        val isSc = SoundCloudService.isSoundCloudTrack(song.videoId)
+        val useDeviceLikes = song.usesDeviceLikes(
+            if (isSc) soundCloudSignedIn else signedIn,
+        ) && !(isSc && soundCloudSignedIn)
         when {
-            song.usesDeviceLikes(
-                if (SoundCloudService.isSoundCloudTrack(song.videoId)) soundCloudSignedIn else signedIn,
-            ) -> OfflinePlaylists.toggleLike(song)
-            SoundCloudService.isSoundCloudTrack(song.videoId) -> {
+            useDeviceLikes -> OfflinePlaylists.toggleLike(song)
+            isSc -> {
                 if (soundCloudSignedIn) {
                     viewModel.toggleLike(song.videoId)
                 } else {
@@ -1493,6 +1498,7 @@ private fun BitChordApp(
     // layout and unable to consume scroll gestures. Keep one state per page
     // while it is on the navigation stack instead.
     val detailListStates = remember { mutableMapOf<String, LazyListState>() }
+    val behindTrackListStates = remember { mutableMapOf<String, LazyListState>() }
     val detailListState = topDetail?.browseId?.let { browseId ->
         detailListStates.getOrPut(browseId) { LazyListState() }
     } ?: remember { LazyListState() }
@@ -1512,9 +1518,11 @@ private fun BitChordApp(
     val livePageKeys = navigator.entries.map { AppDestination.Route(it).key } +
         detailStack.map { AppDestination.Release(it.browseId).key }
     LaunchedEffect(livePageKeys) {
-        val gone = pageKeysSeen.filter { it !in livePageKeys }
+        val liveSet = livePageKeys.toSet()
+        val gone = pageKeysSeen.filter { it !in liveSet }
         gone.forEach(pageStates::removeState)
         pageKeysSeen.removeAll(gone.toSet())
+        behindTrackListStates.keys.retainAll(liveSet)
     }
     val detailTitleDrop = with(LocalDensity.current) { DETAIL_TITLE_DROP.toPx() }
     val detailScrolled by remember(detailListState, detailTitleDrop) {
@@ -3123,6 +3131,10 @@ private fun BitChordApp(
                     BrowseType.ALBUM,
                 )
             },
+            onOpenBehindThisTrack = { trackId, title ->
+                dismissPlayer()
+                navigator.push(AppRoute.SoundCloudBehindTrack(trackId, title))
+            },
             // A credit with a channel id opens that channel straight away.
             // YouTube does not give one to every credited artist - on a two-artist
             // track it linked only the first, and neither the byline nor the
@@ -3491,6 +3503,9 @@ private fun BitChordApp(
                                 )
                             } else if (pageRoute is AppRoute.SoundCloudBehindTrack) {
                                 val behindRoute = pageRoute
+                                val behindTrackListState = remember(key) {
+                                    behindTrackListStates.getOrPut(key) { LazyListState() }
+                                }
                                 SoundCloudBehindTrackScreen(
                                     trackId = behindRoute.trackId,
                                     fallbackTitle = behindRoute.fallbackTitle,
@@ -3544,6 +3559,7 @@ private fun BitChordApp(
                                     },
                                     onRequireSignIn = { showSoundCloudLogin = true },
                                     contentPadding = listPadding,
+                                    listState = behindTrackListState,
                                 )
                             } else if (pageRoute == AppRoute.SoundCloud) {
                                 SoundCloudLibraryScreen(
@@ -4525,10 +4541,16 @@ private fun BitChordApp(
                     val artistListState = detail
                         ?.takeIf { isDetailVisible && it.type == BrowseType.ARTIST }
                         ?.let { detailListStates.getOrPut(it.browseId) { LazyListState() } }
+                    val behindTrackListState = visibleEntry
+                        ?.takeIf { route is AppRoute.SoundCloudBehindTrack }
+                        ?.let { AppDestination.Route(it).key }
+                        ?.let { behindTrackListStates.getOrPut(it) { LazyListState() } }
                     val homeHeadingVisible = route == null && detail == null && selectedTab == TAB_HOME
-                    val headerListState = artistListState ?: homeListState.takeIf { homeHeadingVisible }
-                    val fadeStart = if (artistListState != null) TOP_FADE_START else 0f
-                    val fadeRamp = if (artistListState != null) TOP_FADE_RAMP else 1f
+                    val headerListState = behindTrackListState
+                        ?: artistListState
+                        ?: homeListState.takeIf { homeHeadingVisible }
+                    val fadeStart = if (artistListState != null || behindTrackListState != null) TOP_FADE_START else 0f
+                    val fadeRamp = if (artistListState != null || behindTrackListState != null) TOP_FADE_RAMP else 1f
                     val topFadeAlpha by remember(headerListState, fadeStart, fadeRamp) {
                         derivedStateOf {
                             val list = headerListState ?: return@derivedStateOf 1f
