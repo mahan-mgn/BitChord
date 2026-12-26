@@ -31,6 +31,8 @@ jobs:
     outputs:
       should_release: ${{ steps.merge.outputs.should_release }}
       tag: ${{ steps.merge.outputs.tag }}
+      upstream_tag: ${{ steps.merge.outputs.upstream_tag }}
+      allow_overwrite: ${{ steps.merge.outputs.allow_overwrite }}
 
     steps:
       - name: Checkout repository
@@ -65,7 +67,7 @@ jobs:
             exit 1
           fi
 
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "upstream_tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "Latest upstream tag: ${TAG}"
 
           git config user.name "github-actions[bot]"
@@ -75,21 +77,124 @@ jobs:
             git remote set-url upstream "https://github.com/${UPSTREAM_REPO}.git"
           git fetch upstream "refs/tags/${TAG}:refs/tags/upstream-${TAG}"
 
+          read_gradle_ver() {
+            sed -n 's/.*extra\["bitchordVersionName"\]\s*=\s*"\([^"]*\)".*/\1/p' build.gradle.kts | head -n1
+          }
+          read_gradle_code() {
+            sed -n 's/.*extra\["bitchordVersionCode"\]\s*=\s*\([0-9][0-9]*\).*/\1/p' build.gradle.kts | head -n1
+          }
+          tag_exists() {
+            local candidate="$1"
+            if gh release view "$candidate" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              return 0
+            fi
+            if git ls-remote --exit-code --tags origin "refs/tags/${candidate}" >/dev/null 2>&1; then
+              return 0
+            fi
+            return 1
+          }
+          is_newer_ver() {
+            python3 - "$1" "$2" <<'PY'
+          import re, sys
+          def parse(v):
+              v = re.sub(r'^v', '', v.strip(), flags=re.I)
+              base = v.split('-', 1)[0]
+              return [int(p) if p.isdigit() else 0 for p in base.split('.')]
+          a, b = parse(sys.argv[1]), parse(sys.argv[2])
+          n = max(len(a), len(b))
+          a += [0] * (n - len(a))
+          b += [0] * (n - len(b))
+          sys.exit(0 if a > b else 1)
+          PY
+          }
+          bump_patch() {
+            python3 - "$1" <<'PY'
+          import re, sys
+          v = re.sub(r'^v', '', sys.argv[1].strip(), flags=re.I).split('-', 1)[0]
+          parts = [int(p) if p.isdigit() else 0 for p in v.split('.')]
+          while len(parts) < 3:
+              parts.append(0)
+          parts[2] += 1
+          print('.'.join(str(p) for p in parts[:3]))
+          PY
+          }
+
           if git merge-base --is-ancestor "refs/tags/upstream-${TAG}" HEAD; then
             echo "Already synced with upstream ${TAG}."
             if [ "$FORCE_RELEASE" = "true" ]; then
-              echo "force_release=true: proceeding to build and publish ${TAG}."
+              gradle_ver=$(read_gradle_ver)
+              RELEASE_TAG="v${gradle_ver}"
+              echo "force_release=true: proceeding to build and publish ${RELEASE_TAG}."
+              echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+              echo "allow_overwrite=true" >> "$GITHUB_OUTPUT"
               echo "should_release=true" >> "$GITHUB_OUTPUT"
             else
+              echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+              echo "allow_overwrite=false" >> "$GITHUB_OUTPUT"
               echo "should_release=false" >> "$GITHUB_OUTPUT"
             fi
             exit 0
           fi
 
+          prev_ver=$(read_gradle_ver)
+          prev_code=$(read_gradle_code)
+          echo "Current fork version: ${prev_ver} (${prev_code})"
+
           echo "Merging upstream ${TAG} into main..."
           if git merge --no-ff --no-edit "refs/tags/upstream-${TAG}" -m "chore(sync): merge upstream ${TAG} (preserve SoundCloud & performance)"; then
+            merged_ver=$(read_gradle_ver)
+            merged_code=$(read_gradle_code)
+            target_ver="${TAG#v}"
+            release_tag="$TAG"
+            release_ver="$target_ver"
+            bumped=false
+
+            if tag_exists "$release_tag" || ! is_newer_ver "$release_ver" "$prev_ver"; then
+              bumped=true
+              candidate_ver="$target_ver"
+              if ! is_newer_ver "$candidate_ver" "$prev_ver"; then
+                candidate_ver="$prev_ver"
+              fi
+              while true; do
+                candidate_ver=$(bump_patch "$candidate_ver")
+                candidate_tag="v${candidate_ver}"
+                if ! tag_exists "$candidate_tag" && is_newer_ver "$candidate_ver" "$prev_ver"; then
+                  release_ver="$candidate_ver"
+                  release_tag="$candidate_tag"
+                  break
+                fi
+              done
+              echo "Upstream tag ${TAG} collides with an existing/older fork version (${prev_ver}); publishing as ${release_tag} instead."
+            fi
+
+            if [ "$bumped" = "true" ] || [ "$merged_ver" != "$release_ver" ] || [ "$merged_code" -le "$prev_code" ]; then
+              next_code="$merged_code"
+              if [ "$next_code" -le "$prev_code" ]; then
+                next_code=$((prev_code + 1))
+              fi
+              python3 - "$release_ver" "$next_code" <<'PY'
+          import re, sys
+          ver, code = sys.argv[1], sys.argv[2]
+          path = "build.gradle.kts"
+          with open(path, "r", encoding="utf-8") as f:
+              text = f.read()
+          text, n1 = re.subn(r'(extra\["bitchordVersionCode"\]\s*=\s*)\d+', rf'\g<1>{code}', text, count=1)
+          text, n2 = re.subn(r'(extra\["bitchordVersionName"\]\s*=\s*")[^"]*"', rf'\g<1>{ver}"', text, count=1)
+          if n1 != 1 or n2 != 1:
+              sys.exit(f"Failed to update build.gradle.kts version (matches: code={n1}, name={n2})")
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(text)
+          PY
+              git add build.gradle.kts
+              if ! git diff --cached --quiet; then
+                git commit -m "chore(release): v${release_ver} (${next_code}) after upstream ${TAG} sync"
+              fi
+            fi
+
             git push origin main
-            echo "Merge succeeded and pushed to main."
+            echo "Merge succeeded and pushed to main. Release tag: ${release_tag} (upstream: ${TAG})."
+            echo "tag=${release_tag}" >> "$GITHUB_OUTPUT"
+            echo "allow_overwrite=false" >> "$GITHUB_OUTPUT"
             echo "should_release=true" >> "$GITHUB_OUTPUT"
           else
             CONFLICTS=$(git diff --name-only --diff-filter=U)
@@ -118,7 +223,7 @@ jobs:
               echo "git commit"
               echo "git push origin main"
               echo '```'
-              echo "Then run the **Custom Signed Release (Android)** workflow (or re-run **Upstream Sync** with \`force_release=true\`)."
+              echo "Then run the **Custom Signed Release (Android)** workflow (if \`${TAG}\` already exists on this fork, pick the next free patch version such as \`v1.12.2\`)."
             } > "$BODY_FILE"
 
             if [ -z "$EXISTING" ]; then
@@ -127,6 +232,8 @@ jobs:
               gh issue comment "$EXISTING" --repo "$GITHUB_REPOSITORY" --body-file "$BODY_FILE"
             fi
 
+            echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+            echo "allow_overwrite=false" >> "$GITHUB_OUTPUT"
             echo "should_release=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -137,4 +244,6 @@ jobs:
     uses: ./.github/workflows/custom-release.yml
     with:
       tag: ${{ needs.sync.outputs.tag }}
+      upstream_tag: ${{ needs.sync.outputs.upstream_tag }}
+      allow_overwrite: ${{ needs.sync.outputs.allow_overwrite == 'true' }}
     secrets: inherit
