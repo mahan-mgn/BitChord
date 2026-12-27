@@ -27,6 +27,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -235,9 +237,15 @@ fun SongActionsMenu(
             if (startsGroup()) IosMenuSeparator()
             IosMenuQuickActions {
                 if (canRate) {
+                    val isScMenu = onToggleRepost != null
                     IosMenuQuickAction(
-                        icon = if (liked) SfIcons.StarFill else SfIcons.Star,
-                        label = stringResource(R.string.like),
+                        icon = if (isScMenu) {
+                            if (liked) androidx.compose.material.icons.Icons.Rounded.Favorite
+                            else androidx.compose.material.icons.Icons.Rounded.FavoriteBorder
+                        } else {
+                            if (liked) SfIcons.StarFill else SfIcons.Star
+                        },
+                        label = stringResource(if (isScMenu && liked) R.string.soundcloud_liked else R.string.like),
                         tint = if (liked) palette.accent else null,
                         onClick = onToggleLike,
                     )

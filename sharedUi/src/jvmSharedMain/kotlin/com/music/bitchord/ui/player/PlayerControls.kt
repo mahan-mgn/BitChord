@@ -230,6 +230,7 @@ internal fun PlayerScrubber(
      */
     shown: () -> Float,
     durationMs: Long,
+    fallbackDurationText: String? = null,
     /** A version switch's wait, drawn along the bar — see [ThinSlider.loading]. */
     loading: Boolean,
     /** An analysed Automix handoff, drawn as a travelling sheen. */
@@ -245,6 +246,7 @@ internal fun PlayerScrubber(
     val shown = shown()
     val showTotalDuration by PlayerSettings.showTotalDuration.collectAsStateWithLifecycle()
     val totalDuration = durationMs.takeIf { it > 0L }
+    val displayDuration = totalDuration ?: remember(fallbackDurationText) { parseDurationTextMs(fallbackDurationText) }
     // Held as a State and read only inside the bar's draw: the blend republishes
     // every fade tick, and collecting it by value here would recompose the
     // scrubber and its labels thirty times a second for a change only the
@@ -294,10 +296,12 @@ internal fun PlayerScrubber(
                     color = timeColor,
                 )
                 Text(
-                    text = if (showTotalDuration && totalDuration != null) {
-                        formatTime(totalDuration)
-                    } else {
-                        "-" + formatTime(durationMs - (shown * durationMs).toLong())
+                    text = when {
+                        totalDuration != null && showTotalDuration -> formatTime(totalDuration)
+                        totalDuration != null -> "-" + formatTime((totalDuration - (shown * totalDuration).toLong()).coerceAtLeast(0L))
+                        displayDuration != null && showTotalDuration -> formatTime(displayDuration)
+                        displayDuration != null -> "-" + formatTime(displayDuration)
+                        else -> "--:--"
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = timeColor,
@@ -2340,6 +2344,16 @@ private fun formatTime(ms: Long): String {
     val minutes = TimeUnit.MILLISECONDS.toMinutes(ms)
     val seconds = TimeUnit.MILLISECONDS.toSeconds(ms) % 60
     return "%d:%02d".format(Locale.ROOT, minutes, seconds)
+}
+
+internal fun parseDurationTextMs(text: String?): Long? {
+    val clean = text?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val parts = clean.split(":").map { it.trim().toLongOrNull() ?: return null }
+    return when (parts.size) {
+        2 -> (parts[0] * 60L + parts[1]) * 1000L
+        3 -> (parts[0] * 3600L + parts[1] * 60L + parts[2]) * 1000L
+        else -> null
+    }?.takeIf { it > 0L }
 }
 
 /**

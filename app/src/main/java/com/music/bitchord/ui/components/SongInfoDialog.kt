@@ -17,6 +17,7 @@ import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -57,7 +58,7 @@ internal fun SongInfoDialog(song: Song, onDismiss: () -> Unit) {
     }
     val scTrackId = remember(song.videoId) { SoundCloudService.extractTrackId(song.videoId) }
     val scComments by produceState<List<SoundCloudComment>>(emptyList(), scTrackId, retry) {
-        value = if (scTrackId != null) SoundCloudService.trackComments(scTrackId, limit = 30) else emptyList()
+        value = if (scTrackId != null) SoundCloudService.trackComments(scTrackId, limit = SoundCloudService.DEFAULT_COMMENTS_LIMIT) else emptyList()
     }
     val scRelated by produceState<List<SoundCloudTrack>>(emptyList(), scTrackId, retry) {
         value = if (scTrackId != null) {
@@ -118,12 +119,19 @@ internal fun SongInfoDialog(song: Song, onDismiss: () -> Unit) {
             SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
                 val rowsHeight = subcompose("rows") { SongInfoStandardRows(info, song) }
                     .first().measure(constraints).height
+                val hasExtras = !info?.credits.isNullOrEmpty() || scComments.isNotEmpty() || scRelated.isNotEmpty()
+                val targetHeight = if (hasExtras) {
+                    maxOf(rowsHeight, 360.dp.roundToPx()).coerceAtMost(constraints.maxHeight.coerceAtLeast(rowsHeight))
+                } else {
+                    rowsHeight
+                }
                 val body = subcompose("content") {
-                    Box(Modifier.fillMaxWidth().height(rowsHeight.toDp())) {
+                    Box(Modifier.fillMaxWidth().height(targetHeight.toDp())) {
                         Column(
                             Modifier
                                 .fillMaxSize()
                                 .verticalScroll(creditsScroll)
+                                .padding(bottom = 20.dp)
                                 .drawWithContent {
                                     drawContent()
                                     if (creditsScroll.canScrollForward) {
@@ -164,13 +172,13 @@ internal fun SongInfoDialog(song: Song, onDismiss: () -> Unit) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
                                 contentDescription = null,
-                                tint = onSurface.copy(alpha = 0.35f),
-                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp).size(16.dp),
+                                tint = onSurface.copy(alpha = 0.4f),
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp).size(16.dp),
                             )
                         }
                     }
-                }.first().measure(Constraints.fixed(constraints.maxWidth, rowsHeight))
-                layout(constraints.maxWidth, rowsHeight) { body.place(0, 0) }
+                }.first().measure(Constraints.fixed(constraints.maxWidth, targetHeight))
+                layout(constraints.maxWidth, targetHeight) { body.place(0, 0) }
             }
 
             AlertRule()
@@ -190,8 +198,8 @@ private fun SongInfoStandardRows(info: SongInfo?, song: Song) {
         R.string.song_info_album to (info?.album ?: song.albumName),
         R.string.song_info_release_date to (info?.releaseDate ?: info?.releaseYear),
         R.string.song_info_views to info?.views?.let(::compactCount),
-        R.string.song_info_likes to info?.likes,
-        R.string.song_info_comments to info?.comments,
+        R.string.song_info_likes to info?.likes?.let(::compactCount),
+        R.string.song_info_comments to info?.comments?.let(::compactCount),
     )
     Column {
         rows.forEachIndexed { index, (label, value) ->
@@ -294,7 +302,11 @@ private fun SongInfoCommentsSection(comments: List<SoundCloudComment>) {
                 )
                 Text(
                     text = c.body,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 13.sp,
+                        lineHeight = 17.sp,
+                        textDirection = TextDirection.Content,
+                    ),
                     color = onSurface.copy(alpha = 0.72f),
                 )
             }

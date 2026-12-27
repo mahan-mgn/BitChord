@@ -1783,6 +1783,7 @@
     <string name="soundcloud_library_subtitle">प्लेलिस्ट और अपने SoundCloud लाइक्स एक्सप्लोर करें</string>
     <string name="soundcloud_empty_tracks">इस SoundCloud प्लेलिस्ट में कोई ट्रैक नहीं है</string>
     <string name="soundcloud_mismatch_warning">उपलब्ध होने पर YouTube Music ट्रैक के स्थान पर SoundCloud अपलोड का उपयोग करें। सीधी SoundCloud खोज हमेशा SoundCloud से चलती है।</string>
+    <string name="soundcloud_liked">पसंद किया गया</string>
     <string name="soundcloud_repost">रीपोस्ट</string>
     <string name="soundcloud_reposted">रीपोस्ट किया गया</string>
     <string name="soundcloud_repost_added">SoundCloud पर रीपोस्ट किया गया</string>

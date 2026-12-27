@@ -1727,6 +1727,7 @@
     <string name="soundcloud_library_subtitle">Esplora playlist e i tuoi Mi piace su SoundCloud</string>
     <string name="soundcloud_empty_tracks">Questa playlist di SoundCloud non contiene brani</string>
     <string name="soundcloud_mismatch_warning">Usa i caricamenti di SoundCloud per sostituire i brani di YouTube Music quando disponibili. La ricerca diretta su SoundCloud riproduce sempre da SoundCloud.</string>
+    <string name="soundcloud_liked">Piaciuto</string>
     <string name="soundcloud_repost">Ripubblica</string>
     <string name="soundcloud_reposted">Ripubblicato</string>
     <string name="soundcloud_repost_added">Ripubblicato su SoundCloud</string>

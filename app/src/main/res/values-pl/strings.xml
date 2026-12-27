@@ -1835,6 +1835,7 @@
     <string name="soundcloud_library_subtitle">Przeglądaj playlisty i swoje polubienia SoundCloud</string>
     <string name="soundcloud_empty_tracks">Ta playlista SoundCloud nie ma żadnych utworów</string>
     <string name="soundcloud_mismatch_warning">Używaj utworów z SoundCloud zamiast YouTube Music, gdy są dostępne. Bezpośrednie wyszukiwanie w SoundCloud zawsze odtwarza z SoundCloud.</string>
+    <string name="soundcloud_liked">Polubiono</string>
     <string name="soundcloud_repost">Udostępnij</string>
     <string name="soundcloud_reposted">Udostępniono</string>
     <string name="soundcloud_repost_added">Udostępniono w SoundCloud</string>

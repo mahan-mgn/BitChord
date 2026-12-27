@@ -1760,6 +1760,7 @@
     <string name="soundcloud_library_subtitle">สำรวจเพลย์ลิสต์และรายการที่ถูกใจบน SoundCloud</string>
     <string name="soundcloud_empty_tracks">เพลย์ลิสต์ SoundCloud นี้ไม่มีแทร็ก</string>
     <string name="soundcloud_mismatch_warning">ใช้อัปโหลดจาก SoundCloud แทนแทร็ก YouTube Music เมื่อพร้อมใช้งาน การค้นหาบน SoundCloud โดยตรงจะเล่นจาก SoundCloud เสมอ</string>
+    <string name="soundcloud_liked">ถูกใจแล้ว</string>
     <string name="soundcloud_repost">รีโพสต์</string>
     <string name="soundcloud_reposted">รีโพสต์แล้ว</string>
     <string name="soundcloud_repost_added">รีโพสต์บน SoundCloud แล้ว</string>

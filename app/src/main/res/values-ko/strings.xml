@@ -1630,6 +1630,7 @@
     <string name="soundcloud_library_subtitle">플레이리스트와 SoundCloud 좋아요를 탐색하세요</string>
     <string name="soundcloud_empty_tracks">이 SoundCloud 플레이리스트에 트랙이 없습니다</string>
     <string name="soundcloud_mismatch_warning">가능한 경우 YouTube Music 트랙 대신 SoundCloud 업로드를 사용합니다. SoundCloud 직접 검색은 항상 SoundCloud에서 재생됩니다.</string>
+    <string name="soundcloud_liked">좋아요 표시됨</string>
     <string name="soundcloud_repost">리포스트</string>
     <string name="soundcloud_reposted">리포스트됨</string>
     <string name="soundcloud_repost_added">SoundCloud에 리포스트됨</string>

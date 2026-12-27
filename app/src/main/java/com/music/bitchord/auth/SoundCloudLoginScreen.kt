@@ -78,9 +78,12 @@ internal fun isSoundCloudLoginHost(uri: Uri?): Boolean {
 
 internal fun isSoundCloudWebUrl(url: String?): Boolean {
     if (url.isNullOrBlank()) return false
-    return url.startsWith("https://soundcloud.com") ||
-        url.startsWith("https://www.soundcloud.com") ||
-        url.startsWith("https://m.soundcloud.com")
+    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+    if (!uri.scheme.equals("https", ignoreCase = true)) return false
+    val host = uri.host?.lowercase() ?: return false
+    return host == "soundcloud.com" ||
+        host == "www.soundcloud.com" ||
+        host == "m.soundcloud.com"
 }
 
 internal fun extractSoundCloudOAuthTokensFromCookieHeader(raw: String?): List<String> {

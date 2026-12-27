@@ -235,6 +235,8 @@ object SoundCloudWebBridge {
         activePageUrl.set(null)
         pageReady?.complete(false)
         pageReady = null
+        pending.values.forEach { it.complete(null) }
+        pending.clear()
         runCatching { CookieManager.getInstance().flush() }
         runCatching {
             current.removeJavascriptInterface(BRIDGE_NAME)

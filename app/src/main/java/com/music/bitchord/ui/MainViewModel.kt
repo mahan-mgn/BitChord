@@ -14,6 +14,7 @@ import com.music.bitchord.auth.adjacentProfile
 import com.music.bitchord.data.AppUpdateChecker
 import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.LikeState
+import com.music.bitchord.data.compactCount
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.playback.ChristmasProgress
 import com.music.bitchord.data.TopPicks
@@ -1100,8 +1101,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun formatSoundCloudArtistStats(followers: Int?, followings: Int?, tracks: Int?): String? =
         listOfNotNull(
-            followers?.let { "$it followers" },
-            followings?.let { "$it following" },
+            followers?.let { "${compactCount(it.toString())} followers" },
+            followings?.let { "${compactCount(it.toString())} following" },
             tracks?.takeIf { it > 0 }?.let { "$it tracks" },
         ).joinToString(" · ").takeIf { it.isNotEmpty() }
 
@@ -3387,7 +3388,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         title = u.name,
                         subtitle = buildString {
                             append("Artist")
-                            u.followersCount?.takeIf { it > 0 }?.let { append(" · $it followers") }
+                            u.followersCount?.takeIf { it > 0 }?.let { append(" · ${compactCount(it.toString())} followers") }
                         },
                         thumbnailUrl = u.avatarUrl,
                         type = BrowseType.ARTIST,
@@ -4259,6 +4260,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (playlistId == "reposts") {
                 runCatching { SoundCloudService.repostsPage(limit = 50) }
                     .onSuccess { feed ->
+                        SoundCloudRepository.recordRepostedTrackIds(feed.tracks.map { it.id })
+                        launch { runCatching { SoundCloudRepository.refreshTrackReactions() } }
                         val user = SoundCloudRepository.me.value ?: runCatching { SoundCloudService.me() }.getOrNull()
                         val songs = feed.tracks.map { it.toSong() }
                         val repostedAlbums = feed.playlists.filter { it.isAlbum }
@@ -4341,6 +4344,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { SoundCloudService.playlistPage(playlistId, limit = if (isSpecial) 50 else 100) }
                 .onSuccess { fetched ->
                     val pl = fetched.playlist
+                    if (playlistId == "likes") {
+                        SoundCloudRepository.recordLikedTrackIds(pl.tracks.map { it.id })
+                        launch { runCatching { SoundCloudRepository.refreshTrackReactions() } }
+                    }
                     val songs = pl.tracks.map { it.toSong() }
                     val emptyMsg = when (playlistId) {
                         "history" -> text(R.string.soundcloud_empty_history)
@@ -4610,7 +4617,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                     items = profile.followers.map { u ->
                                         ShelfItem(
                                             title = u.name,
-                                            subtitle = u.followersCount?.let { "$it followers" } ?: "@${u.handle}",
+                                            subtitle = u.followersCount?.let { "${compactCount(it.toString())} followers" } ?: "@${u.handle}",
                                             thumbnailUrl = u.avatarUrl,
                                             videoId = null,
                                             browseId = SOUNDCLOUD_ARTIST_PREFIX + u.id,
@@ -4626,7 +4633,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                     items = profile.followings.map { u ->
                                         ShelfItem(
                                             title = u.name,
-                                            subtitle = u.followersCount?.let { "$it followers" } ?: "@${u.handle}",
+                                            subtitle = u.followersCount?.let { "${compactCount(it.toString())} followers" } ?: "@${u.handle}",
                                             thumbnailUrl = u.avatarUrl,
                                             videoId = null,
                                             browseId = SOUNDCLOUD_ARTIST_PREFIX + u.id,
@@ -4642,7 +4649,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                     items = profile.relatedArtists.map { u ->
                                         ShelfItem(
                                             title = u.name,
-                                            subtitle = u.followersCount?.let { "$it followers" } ?: "@${u.handle}",
+                                            subtitle = u.followersCount?.let { "${compactCount(it.toString())} followers" } ?: "@${u.handle}",
                                             thumbnailUrl = u.avatarUrl,
                                             videoId = null,
                                             browseId = SOUNDCLOUD_ARTIST_PREFIX + u.id,

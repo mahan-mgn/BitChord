@@ -296,12 +296,12 @@ private fun StationTile(
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White,
                 textAlign = TextAlign.Center,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp)
-                    .padding(bottom = 9.dp),
+                    .padding(horizontal = 6.dp)
+                    .padding(bottom = 8.dp),
             )
         }
     }

@@ -1793,6 +1793,7 @@
     <string name="soundcloud_library_subtitle">גלה רשימות השמעה ואת הלייקים שלך ב-SoundCloud</string>
     <string name="soundcloud_empty_tracks">לרשימת ההשמעה הזו ב-SoundCloud אין רצועות</string>
     <string name="soundcloud_mismatch_warning">השתמש בהעלאות מ-SoundCloud במקום רצועות YouTube Music כשזמין. חיפוש ישיר ב-SoundCloud מנגן תמיד מ-SoundCloud.</string>
+    <string name="soundcloud_liked">אהבתי</string>
     <string name="soundcloud_repost">שתף מחדש</string>
     <string name="soundcloud_reposted">שותף מחדש</string>
     <string name="soundcloud_repost_added">שותף מחדש ב-SoundCloud</string>

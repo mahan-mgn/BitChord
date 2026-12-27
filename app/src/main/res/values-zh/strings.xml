@@ -1754,6 +1754,7 @@
     <string name="soundcloud_library_subtitle">探索播放列表和您的 SoundCloud 喜欢</string>
     <string name="soundcloud_empty_tracks">此 SoundCloud 播放列表没有曲目</string>
     <string name="soundcloud_mismatch_warning">可用时使用 SoundCloud 上传替换 YouTube Music 曲目。直接搜索 SoundCloud 始终从 SoundCloud 播放。</string>
+    <string name="soundcloud_liked">已喜欢</string>
     <string name="soundcloud_repost">转发</string>
     <string name="soundcloud_reposted">已转发</string>
     <string name="soundcloud_repost_added">已在 SoundCloud 转发</string>

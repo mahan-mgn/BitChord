@@ -1552,6 +1552,7 @@
     <string name="soundcloud_library_subtitle">کاوش در لیست‌های پخش و لایک‌های SoundCloud شما</string>
     <string name="soundcloud_empty_tracks">این لیست پخش SoundCloud هیچ قطعه‌ای ندارد</string>
     <string name="soundcloud_mismatch_warning">در صورت موجود بودن، از آپلودهای SoundCloud به‌جای قطعه‌های YouTube Music استفاده شود. جستجوی مستقیم در SoundCloud همیشه از خود SoundCloud پخش می‌شود.</string>
+    <string name="soundcloud_liked">پسندیده شده</string>
     <string name="soundcloud_repost">بازنشر</string>
     <string name="soundcloud_reposted">بازنشر شده</string>
     <string name="soundcloud_repost_added">در SoundCloud بازنشر شد</string>

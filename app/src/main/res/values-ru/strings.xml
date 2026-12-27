@@ -1827,6 +1827,7 @@
     <string name="soundcloud_library_subtitle">Изучайте плейлисты и ваши лайки в SoundCloud</string>
     <string name="soundcloud_empty_tracks">В этом плейлисте SoundCloud нет треков</string>
     <string name="soundcloud_mismatch_warning">Использовать загрузки SoundCloud вместо треков YouTube Music, когда они доступны. Прямой поиск SoundCloud всегда воспроизводит с SoundCloud.</string>
+    <string name="soundcloud_liked">Понравилось</string>
     <string name="soundcloud_repost">Репост</string>
     <string name="soundcloud_reposted">Репостнуто</string>
     <string name="soundcloud_repost_added">Репост в SoundCloud</string>

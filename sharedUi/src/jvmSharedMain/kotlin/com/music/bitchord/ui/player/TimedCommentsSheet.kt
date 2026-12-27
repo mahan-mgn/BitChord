@@ -61,7 +61,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -99,8 +101,9 @@ internal fun CommentsPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     overlayOpen: () -> Boolean = { false },
+    showWhenEmpty: Boolean = false,
 ) {
-    if (count <= 0) return
+    if (count <= 0 && !showWhenEmpty) return
     val reduceDynamicBlur by PlayerSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val autoMixHold = rememberAutoMixFrostHold()
     val haptics = rememberHaptics()
@@ -135,7 +138,7 @@ internal fun CommentsPill(
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                text = "$count",
+                text = if (count > 0) "$count" else "Comment",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.W700,
                 color = Color.White,
@@ -242,6 +245,7 @@ internal fun TimedCommentsSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     canPostComments: Boolean = false,
+    commentsDisabled: Boolean = false,
     onPostComment: (suspend (String, Long?) -> Result<TimedCommentUi>)? = null,
 ) {
     val haptics = rememberHaptics()
@@ -255,7 +259,18 @@ internal fun TimedCommentsSheet(
     )
     val scrimAlpha = if (height > 0) (1f - drawerOffset / height).coerceIn(0f, 1f) else 1f
     var shown by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
+    val dismissAnimated: () -> Unit = {
+        if (!closing) {
+            closing = true
+            shown = false
+            scope.launch {
+                delay(180)
+                onDismiss()
+            }
+        }
+    }
     val reduceDynamicBlur by PlayerSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val frost = LocalPlayerFrost.current
     var sortTimeline by remember { mutableStateOf(true) }
@@ -277,7 +292,7 @@ internal fun TimedCommentsSheet(
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
-                onClick = onDismiss,
+                onClick = dismissAnimated,
             ),
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -311,7 +326,7 @@ internal fun TimedCommentsSheet(
                     .pointerInput(height) {
                         detectVerticalDragGestures(
                             onDragEnd = {
-                                if (height > 0 && drag > height * DismissDragFraction) onDismiss()
+                                if (height > 0 && drag > height * DismissDragFraction) dismissAnimated()
                                 else drag = 0f
                             },
                             onDragCancel = { drag = 0f },
@@ -366,7 +381,38 @@ internal fun TimedCommentsSheet(
                     }
                 }
 
-                LazyColumn(
+                if (displayed.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChatBubbleOutline,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.45f),
+                                modifier = Modifier.size(28.dp),
+                            )
+                            Text(
+                                text = if (commentsDisabled) "Comments are disabled for this track" else "No comments yet",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.7f),
+                            )
+                            if (!commentsDisabled && canPostComments) {
+                                Text(
+                                    text = "Be the first to leave a comment",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.48f),
+                                )
+                            }
+                        }
+                    }
+                } else LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false).padding(top = 8.dp),
                     contentPadding = PaddingValues(bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -446,7 +492,11 @@ internal fun TimedCommentsSheet(
                                 }
                                 Text(
                                     text = comment.body,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp,
+                                        textDirection = TextDirection.Content,
+                                    ),
                                     color = Color.White.copy(alpha = 0.82f),
                                     modifier = Modifier.padding(top = 3.dp),
                                 )
@@ -455,7 +505,14 @@ internal fun TimedCommentsSheet(
                     }
                 }
 
-                if (canPostComments && onPostComment != null) {
+                if (commentsDisabled) {
+                    Text(
+                        text = "Comments are disabled for this track",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                } else if (canPostComments && onPostComment != null) {
                     val trimmed = draft.trim()
                     val canSend = trimmed.isNotEmpty() && !posting
                     Column(
@@ -485,16 +542,16 @@ internal fun TimedCommentsSheet(
                                     color = if (attachTimestamp) Color(0xFFFFB38F) else Color.White.copy(alpha = 0.65f),
                                 )
                             }
-                            if (postError != null) {
-                                Text(
-                                    text = postError ?: "",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFFFF8A80),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
+                        }
+                        if (postError != null) {
+                            Text(
+                                text = postError ?: "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFF8A80),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),

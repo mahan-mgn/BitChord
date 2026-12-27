@@ -347,6 +347,11 @@ object SoundCloudService {
 
     fun isSoundCloudTrack(videoId: String?): Boolean = extractTrackId(videoId) != null
 
+    fun isTrackCommentable(videoId: String?): Boolean {
+        val id = extractTrackId(videoId) ?: return false
+        return trackCache[id]?.commentable != false
+    }
+
     fun contextUrnForSource(sourceId: String?): String? {
         val raw = sourceId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         if (raw.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX)) {
@@ -710,10 +715,11 @@ object SoundCloudService {
             bodyJson != null -> bodyJson.toRequestBody(JSON_MEDIA)
             else -> EMPTY_REQUEST_BODY
         }
+        val effectiveUserAgent = webUserAgentProvider?.invoke()?.takeIf { it.isNotBlank() } ?: USER_AGENT
         val req = Request.Builder()
             .url(url)
             .method(method, body)
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", effectiveUserAgent)
             .header("Accept", "application/json")
             .header("Origin", WEB_ORIGIN)
             .header("Referer", "$WEB_ORIGIN/")
@@ -1008,7 +1014,7 @@ object SoundCloudService {
                     owner = user.name,
                     ownerId = user.id,
                     artworkUrl = art,
-                    trackCount = page.tracks.size,
+                    trackCount = page.tracks.size + page.playlists.size,
                     permalinkUrl = "$WEB_ORIGIN/${user.handle}/reposts",
                     isAlbum = false,
                     tracks = page.tracks,
@@ -1096,7 +1102,7 @@ object SoundCloudService {
                 owner = user.name,
                 ownerId = user.id,
                 artworkUrl = art,
-                trackCount = page.tracks.size,
+                trackCount = page.tracks.size + page.playlists.size,
                 permalinkUrl = "$WEB_ORIGIN/${user.handle}/reposts",
                 isAlbum = false,
                 tracks = page.tracks,
@@ -1604,7 +1610,9 @@ object SoundCloudService {
         return parseTrack(obj)
     }
 
-    suspend fun trackComments(trackId: String, limit: Int = 20): List<SoundCloudComment> {
+    const val DEFAULT_COMMENTS_LIMIT = 60
+
+    suspend fun trackComments(trackId: String, limit: Int = DEFAULT_COMMENTS_LIMIT): List<SoundCloudComment> {
         val obj = runCatching {
             apiGet("/tracks/$trackId/comments", mapOf("limit" to limit.toString(), "threaded" to "0"), includeAuth = true).jsonObject
         }.getOrNull() ?: return emptyList()
@@ -1778,7 +1786,12 @@ object SoundCloudService {
 
     suspend fun setTrackRepost(meId: String, trackId: String, reposted: Boolean) {
         val method = if (reposted) "PUT" else "DELETE"
-        apiRequest(method, trackRepostPath(trackId), includeAuth = true)
+        try {
+            apiRequest(method, trackRepostPath(trackId), includeAuth = true)
+        } catch (e: SoundCloudHttpException) {
+            if (!reposted && e.statusCode == 404) return
+            throw e
+        }
     }
 
     suspend fun setPlaylistLike(meId: String, playlistId: String, liked: Boolean) {
@@ -1790,12 +1803,22 @@ object SoundCloudService {
         } else {
             "/users/$meId/playlist_likes/$encoded"
         }
-        apiRequest(method, path, includeAuth = true)
+        try {
+            apiRequest(method, path, includeAuth = true)
+        } catch (e: SoundCloudHttpException) {
+            if (!liked && e.statusCode == 404) return
+            throw e
+        }
     }
 
     suspend fun setPlaylistRepost(meId: String, playlistId: String, reposted: Boolean) {
         val method = if (reposted) "PUT" else "DELETE"
-        apiRequest(method, playlistRepostPath(playlistId), includeAuth = true)
+        try {
+            apiRequest(method, playlistRepostPath(playlistId), includeAuth = true)
+        } catch (e: SoundCloudHttpException) {
+            if (!reposted && e.statusCode == 404) return
+            throw e
+        }
     }
 
     internal fun computeFollowSignature(
@@ -1953,6 +1976,14 @@ object SoundCloudService {
             usedAuth = false
             TrackLog.w(TAG, "SoundCloud auth failed for /tracks/$trackId; retrying unauthenticated")
             apiGet("/tracks/$trackId", includeAuth = false).jsonObject
+        } catch (e: SoundCloudHttpException) {
+            if (usedAuth && e.statusCode == 403) {
+                usedAuth = false
+                TrackLog.w(TAG, "SoundCloud auth got 403 for /tracks/$trackId; retrying unauthenticated")
+                apiGet("/tracks/$trackId", includeAuth = false).jsonObject
+            } else {
+                throw e
+            }
         }
         parseTrack(trackObj)
         val trackAuth = trackObj.str("track_authorization")

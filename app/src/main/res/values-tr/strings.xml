@@ -1740,6 +1740,7 @@
     <string name="soundcloud_library_subtitle">Çalma listelerini ve SoundCloud beğenilerinizi keşfedin</string>
     <string name="soundcloud_empty_tracks">Bu SoundCloud çalma listesinde parça yok</string>
     <string name="soundcloud_mismatch_warning">Mevcut olduğunda YouTube Music parçalarının yerine SoundCloud yüklemelerini kullanın. Doğrudan SoundCloud araması her zaman SoundCloud üzerinden çalar.</string>
+    <string name="soundcloud_liked">Beğenildi</string>
     <string name="soundcloud_repost">Yeniden Paylaş</string>
     <string name="soundcloud_reposted">Yeniden Paylaşıldı</string>
     <string name="soundcloud_repost_added">SoundCloud’da yeniden paylaşıldı</string>

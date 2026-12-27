@@ -1760,6 +1760,7 @@
     <string name="soundcloud_library_subtitle">Explora playlists y tus Me gusta de SoundCloud</string>
     <string name="soundcloud_empty_tracks">Esta playlist de SoundCloud no tiene pistas</string>
     <string name="soundcloud_mismatch_warning">Usa subidas de SoundCloud para reemplazar pistas de YouTube Music cuando estén disponibles. La búsqueda directa en SoundCloud siempre reproduce desde SoundCloud.</string>
+    <string name="soundcloud_liked">Me gusta</string>
     <string name="soundcloud_repost">Repostear</string>
     <string name="soundcloud_reposted">Reposteado</string>
     <string name="soundcloud_repost_added">Reposteado en SoundCloud</string>

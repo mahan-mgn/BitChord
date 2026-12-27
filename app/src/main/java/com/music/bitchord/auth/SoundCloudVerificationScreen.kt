@@ -8,10 +8,19 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.music.bitchord.data.DebugLog as Log
 import com.music.bitchord.data.web.QuietWebChromeClient
@@ -111,6 +120,24 @@ fun SoundCloudVerificationScreen(
         if (isAllowedVerificationHost(parsed)) buildVerificationHostHtml(challengeUrl) else null
     }
 
+    if (hostHtml == null) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color(0xFF121212))
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Verification page could not be loaded because the challenge URL is unsupported. Please close this view and try again.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.8f),
+                textAlign = TextAlign.Center,
+            )
+        }
+        return
+    }
+
     AndroidView(
         modifier = modifier.fillMaxSize(),
         factory = { context ->
@@ -154,15 +181,13 @@ fun SoundCloudVerificationScreen(
                         runCatching { cookieManager.flush() }
                     }
                 }
-                if (hostHtml != null) {
-                    loadDataWithBaseURL(
-                        "https://soundcloud.com/",
-                        hostHtml,
-                        "text/html",
-                        "utf-8",
-                        null,
-                    )
-                }
+                loadDataWithBaseURL(
+                    "https://soundcloud.com/",
+                    hostHtml,
+                    "text/html",
+                    "utf-8",
+                    null,
+                )
             }
         },
         onRelease = {
@@ -170,7 +195,6 @@ fun SoundCloudVerificationScreen(
                 it.removeJavascriptInterface(VERIFICATION_BRIDGE_NAME)
                 CookieManager.getInstance().flush()
             }
-            SoundCloudWebBridge.reset()
             it.destroy()
         },
     )

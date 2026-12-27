@@ -27,8 +27,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Dns
@@ -214,6 +216,7 @@ fun SourcesScreen(
         SettingsPageTitle(stringResource(R.string.source))
 
         val activeCatalog by AppSettings.catalogSource.collectAsStateWithLifecycle()
+        val scEnabled by AppSettings.soundCloudEnabled.collectAsStateWithLifecycle()
         val scStreamFormat by AppSettings.soundCloudStreamFormat.collectAsStateWithLifecycle()
         val hideScPreviews by AppSettings.hideSoundCloudPreviews.collectAsStateWithLifecycle()
         val autoMatchScPreviews by AppSettings.soundCloudAutoMatchPreviews.collectAsStateWithLifecycle()
@@ -241,7 +244,8 @@ fun SourcesScreen(
             SettingsRow(
                 icon = SfIcons.Cloud,
                 title = stringResource(R.string.soundcloud),
-                trailing = if (activeCatalog == CatalogSource.SOUNDCLOUD) {
+                subtitle = if (!scEnabled) "Enable SoundCloud below first" else null,
+                trailing = if (scEnabled && activeCatalog == CatalogSource.SOUNDCLOUD) {
                     {
                         Icon(
                             imageVector = SfIcons.Check,
@@ -251,11 +255,14 @@ fun SourcesScreen(
                         )
                     }
                 } else null,
-                onClick = { AppSettings.setCatalogSource(CatalogSource.SOUNDCLOUD) },
+                onClick = {
+                    if (scEnabled) {
+                        AppSettings.setCatalogSource(CatalogSource.SOUNDCLOUD)
+                    }
+                },
             )
         }
 
-        val scEnabled by AppSettings.soundCloudEnabled.collectAsStateWithLifecycle()
         SettingsGroup(
             header = stringResource(R.string.soundcloud),
         ) {
@@ -333,7 +340,7 @@ fun SourcesScreen(
                 )
                 RowDivider()
                 SettingsRow(
-                    icon = SfIcons.Info,
+                    icon = Icons.Rounded.ChatBubbleOutline,
                     title = stringResource(R.string.soundcloud_live_comments),
                     subtitle = stringResource(R.string.soundcloud_live_comments_subtitle),
                     trailing = {

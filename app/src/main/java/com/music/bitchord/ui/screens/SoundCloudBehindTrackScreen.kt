@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -80,6 +81,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -238,13 +240,18 @@ fun SoundCloudBehindTrackScreen(
     var loading by remember(trackId) { mutableStateOf(track == null) }
     var error by remember(trackId) { mutableStateOf<String?>(null) }
     var descriptionExpanded by remember(trackId) { mutableStateOf(false) }
+    var commentsExpanded by remember(trackId) { mutableStateOf(false) }
+    var pendingSeekMs by remember(trackId) { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(trackId, retry) {
         if (track == null) loading = true
         error = null
         coroutineScope {
             val detailsDef = async { runCatching { SoundCloudService.trackDetails(trackId) } }
-            val commentsDef = async { runCatching { SoundCloudService.trackComments(trackId, limit = 25) }.getOrDefault(emptyList()) }
+            val commentsDef = async {
+                runCatching { SoundCloudService.trackComments(trackId, limit = SoundCloudService.DEFAULT_COMMENTS_LIMIT) }
+                    .getOrDefault(emptyList())
+            }
             val relatedDef = async {
                 runCatching {
                     SoundCloudService.filterVisibleTracks(SoundCloudService.relatedTracks(trackId, limit = 8))
@@ -313,6 +320,13 @@ fun SoundCloudBehindTrackScreen(
         SourceRegistry.trackKey(SourceRegistry.SOUNDCLOUD_CONFIG_ID, currentTrack.id)
     }
     val isCurrentPlaying = currentVideoId == trackKey
+    LaunchedEffect(isCurrentPlaying, pendingSeekMs) {
+        val target = pendingSeekMs
+        if (isCurrentPlaying && target != null) {
+            pendingSeekMs = null
+            onSeekCurrentTrack(target)
+        }
+    }
     val isLiked = currentTrack.id in likedIds
     val isReposted = currentTrack.id in repostedIds
     val artistId = currentTrack.artistId
@@ -519,7 +533,7 @@ fun SoundCloudBehindTrackScreen(
 
                         CircleActionButton(
                             icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = stringResource(R.string.like),
+                            contentDescription = stringResource(if (isLiked) R.string.soundcloud_liked else R.string.like),
                             active = isLiked,
                             onClick = {
                                 if (!scSignedIn) {
@@ -537,7 +551,7 @@ fun SoundCloudBehindTrackScreen(
 
                         CircleActionButton(
                             icon = Icons.Rounded.Repeat,
-                            contentDescription = stringResource(R.string.soundcloud_repost),
+                            contentDescription = stringResource(if (isReposted) R.string.soundcloud_reposted else R.string.soundcloud_repost),
                             active = isReposted,
                             onClick = {
                                 if (!scSignedIn) {
@@ -703,7 +717,10 @@ fun SoundCloudBehindTrackScreen(
                             OutlinedButton(
                                 onClick = {
                                     scope.launch {
-                                        SoundCloudRepository.setFollowUser(artistId, !isFollowing)
+                                        SoundCloudRepository.setFollowUser(artistId, !isFollowing).onFailure { err ->
+                                            val msg = err.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.failed)
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 },
                                 shape = CircleShape,
@@ -867,11 +884,26 @@ fun SoundCloudBehindTrackScreen(
         // Timed Comments preview
         if (sortedComments.isNotEmpty()) {
             item(key = "comments") {
+                val displayedComments = if (commentsExpanded) sortedComments else sortedComments.take(10)
+                val headerCount = currentTrack.commentCount?.takeIf { it >= comments.size } ?: comments.size
                 SectionCard(
-                    title = "${stringResource(R.string.song_info_comments)} (${comments.size})",
+                    title = "${stringResource(R.string.song_info_comments)} ($headerCount)",
                     surfaceVariant = surfaceVariant,
+                    trailing = if (sortedComments.size > 10) {
+                        {
+                            Text(
+                                text = if (commentsExpanded) "Show less" else "Show all (${sortedComments.size})",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = ScOrange,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { commentsExpanded = !commentsExpanded }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    } else null,
                 ) {
-                    sortedComments.take(10).forEachIndexed { idx, comment ->
+                    displayedComments.forEachIndexed { idx, comment ->
                         if (idx > 0) HorizontalDivider(color = dividerColor, modifier = Modifier.padding(vertical = 8.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -923,6 +955,7 @@ fun SoundCloudBehindTrackScreen(
                                                     if (isCurrentPlaying) {
                                                         onSeekCurrentTrack(ts)
                                                     } else {
+                                                        pendingSeekMs = ts
                                                         onPlayTrack(song)
                                                     }
                                                 }
@@ -939,7 +972,11 @@ fun SoundCloudBehindTrackScreen(
                                 }
                                 Text(
                                     text = comment.body,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp,
+                                        textDirection = TextDirection.Content,
+                                    ),
                                     color = onSurface.copy(alpha = 0.84f),
                                     modifier = Modifier.padding(top = 2.dp),
                                 )
@@ -1145,7 +1182,7 @@ private fun DetailKeyValueRow(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = onSurface.copy(alpha = 0.6f),
-            modifier = Modifier.width(124.dp),
+            modifier = Modifier.widthIn(min = 76.dp, max = 104.dp),
         )
         Spacer(Modifier.width(10.dp))
         Row(

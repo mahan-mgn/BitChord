@@ -1793,6 +1793,7 @@
     <string name="soundcloud_library_subtitle">Explore playlists e suas curtidas do SoundCloud</string>
     <string name="soundcloud_empty_tracks">Esta playlist do SoundCloud não tem faixas</string>
     <string name="soundcloud_mismatch_warning">Use envios do SoundCloud para substituir faixas do YouTube Music quando disponíveis. A busca direta no SoundCloud sempre reproduz do SoundCloud.</string>
+    <string name="soundcloud_liked">Curtido</string>
     <string name="soundcloud_repost">Repostar</string>
     <string name="soundcloud_reposted">Repostado</string>
     <string name="soundcloud_repost_added">Repostado no SoundCloud</string>

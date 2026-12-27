@@ -1648,6 +1648,7 @@
     <string name="soundcloud_library_subtitle">Utforska spellistor och dina gillningar på SoundCloud</string>
     <string name="soundcloud_empty_tracks">Den här SoundCloud-spellistan har inga spår</string>
     <string name="soundcloud_mismatch_warning">Använd SoundCloud-uppladdningar för att ersätta YouTube Music-spår när de finns tillgängliga. Direktsökning på SoundCloud spelar alltid från SoundCloud.</string>
+    <string name="soundcloud_liked">Gillad</string>
     <string name="soundcloud_repost">Reposta</string>
     <string name="soundcloud_reposted">Repostad</string>
     <string name="soundcloud_repost_added">Repostad på SoundCloud</string>

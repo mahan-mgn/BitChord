@@ -1694,6 +1694,7 @@
     <string name="soundcloud_library_subtitle">Khám phá danh sách phát và lượt thích SoundCloud của bạn</string>
     <string name="soundcloud_empty_tracks">Danh sách phát SoundCloud này không có bản nhạc nào</string>
     <string name="soundcloud_mismatch_warning">Dùng bản tải lên SoundCloud để thay thế bài hát YouTube Music khi có sẵn. Tìm kiếm trực tiếp trên SoundCloud luôn phát từ SoundCloud.</string>
+    <string name="soundcloud_liked">Đã thích</string>
     <string name="soundcloud_repost">Đăng lại</string>
     <string name="soundcloud_reposted">Đã đăng lại</string>
     <string name="soundcloud_repost_added">Đã đăng lại trên SoundCloud</string>

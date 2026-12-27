@@ -4,6 +4,7 @@ import com.music.bitchord.data.LikeState
 import com.music.bitchord.data.SongInfo
 import com.music.bitchord.data.SongCredit
 import com.music.bitchord.data.compactCount
+import com.music.bitchord.ui.screens.formatSoundCloudLicense
 import com.music.bitchord.data.model.BrowseType
 import com.music.bitchord.data.model.HomeChip
 import com.music.bitchord.data.model.HomeFeed
@@ -171,6 +172,51 @@ object SoundCloudRepository {
     fun isOwnedPlaylist(playlistId: String): Boolean =
         playlistId.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX) in _ownedPlaylistIds.value
 
+    fun recordLikedTrackIds(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val normalized = ids.mapNotNull { SoundCloudService.extractTrackId(it) ?: it.trim().takeIf(String::isNotEmpty) }
+        if (normalized.isEmpty()) return
+        _likedTrackIds.value = _likedTrackIds.value + normalized
+        LikeState.seedLiked(
+            normalized.mapTo(HashSet(normalized.size)) {
+                com.music.bitchord.data.sources.SourceRegistry.trackKey(
+                    com.music.bitchord.data.sources.SourceRegistry.SOUNDCLOUD_CONFIG_ID,
+                    it,
+                )
+            },
+        )
+    }
+
+    fun recordRepostedTrackIds(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val normalized = ids.mapNotNull { SoundCloudService.extractTrackId(it) ?: it.trim().takeIf(String::isNotEmpty) }
+        if (normalized.isEmpty()) return
+        _repostedTrackIds.value = _repostedTrackIds.value + normalized
+    }
+
+    suspend fun refreshTrackReactions() {
+        val token = AppSettings.soundCloudOAuthToken.value.trim()
+        if (token.isEmpty()) return
+        coroutineScope {
+            val likesDef = async { runCatching { SoundCloudService.myLikedTrackIds() }.getOrNull() }
+            val repostsDef = async { runCatching { SoundCloudService.myRepostedTrackIds() }.getOrNull() }
+            likesDef.await()?.let { likes ->
+                _likedTrackIds.value = likes
+                LikeState.seedLiked(
+                    likes.mapTo(HashSet(likes.size)) {
+                        com.music.bitchord.data.sources.SourceRegistry.trackKey(
+                            com.music.bitchord.data.sources.SourceRegistry.SOUNDCLOUD_CONFIG_ID,
+                            it,
+                        )
+                    },
+                )
+            }
+            repostsDef.await()?.let { reposts ->
+                _repostedTrackIds.value = reposts
+            }
+        }
+    }
+
     suspend fun syncSessionState(force: Boolean = false) {
         val initialToken = AppSettings.soundCloudOAuthToken.value.trim()
         if (initialToken.isEmpty()) {
@@ -191,28 +237,30 @@ object SoundCloudRepository {
                 _sessionExpired.value = false
                 _me.value = user
                 coroutineScope {
-                    val likesDef = async { runCatching { SoundCloudService.myLikedTrackIds() }.getOrDefault(emptySet()) }
-                    val plLikesDef = async { runCatching { SoundCloudService.myLikedPlaylistIds() }.getOrDefault(emptySet()) }
-                    val repostsDef = async { runCatching { SoundCloudService.myRepostedTrackIds() }.getOrDefault(emptySet()) }
-                    val followingDef = async { runCatching { SoundCloudService.myFollowingIds(user.id) }.getOrDefault(emptySet()) }
-                    val ownedDef = async { runCatching { SoundCloudService.myCreatedPlaylists(user.id) }.getOrDefault(emptyList()) }
+                    val likesDef = async { runCatching { SoundCloudService.myLikedTrackIds() }.getOrNull() }
+                    val plLikesDef = async { runCatching { SoundCloudService.myLikedPlaylistIds() }.getOrNull() }
+                    val repostsDef = async { runCatching { SoundCloudService.myRepostedTrackIds() }.getOrNull() }
+                    val followingDef = async { runCatching { SoundCloudService.myFollowingIds(user.id) }.getOrNull() }
+                    val ownedDef = async { runCatching { SoundCloudService.myCreatedPlaylists(user.id) }.getOrNull() }
 
-                    val likes = likesDef.await()
-                    _likedTrackIds.value = likes
-                    LikeState.seedLiked(
-                        likes.mapTo(HashSet(likes.size)) {
-                            com.music.bitchord.data.sources.SourceRegistry.trackKey(
-                                com.music.bitchord.data.sources.SourceRegistry.SOUNDCLOUD_CONFIG_ID,
-                                it,
-                            )
-                        },
-                    )
-                    _likedPlaylistIds.value = plLikesDef.await()
-                    _repostedTrackIds.value = repostsDef.await()
-                    _followingIds.value = followingDef.await()
-                    val owned = ownedDef.await()
-                    _ownedPlaylistIds.value = owned.mapTo(HashSet()) { it.id }
-                    _ownedPlaylists.value = owned.map { it.toUserPlaylist() }
+                    likesDef.await()?.let { likes ->
+                        _likedTrackIds.value = likes
+                        LikeState.seedLiked(
+                            likes.mapTo(HashSet(likes.size)) {
+                                com.music.bitchord.data.sources.SourceRegistry.trackKey(
+                                    com.music.bitchord.data.sources.SourceRegistry.SOUNDCLOUD_CONFIG_ID,
+                                    it,
+                                )
+                            },
+                        )
+                    }
+                    plLikesDef.await()?.let { _likedPlaylistIds.value = it }
+                    repostsDef.await()?.let { _repostedTrackIds.value = it }
+                    followingDef.await()?.let { _followingIds.value = it }
+                    ownedDef.await()?.let { owned ->
+                        _ownedPlaylistIds.value = owned.mapTo(HashSet()) { it.id }
+                        _ownedPlaylists.value = owned.map { it.toUserPlaylist() }
+                    }
                 }
                 // Only mark fully synced after likes/playlists/following complete so a
                 // coroutine cancellation mid-sync causes the replacement call to finish them.
@@ -240,6 +288,10 @@ object SoundCloudRepository {
         _followingIds.value = emptySet()
         _ownedPlaylists.value = emptyList()
         _ownedPlaylistIds.value = emptySet()
+    }
+
+    fun updateMe(user: SoundCloudUser) {
+        _me.value = user
     }
 
     private suspend fun requireMeId(): String {
@@ -982,15 +1034,12 @@ object SoundCloudRepository {
             _followingIds.value = following.mapTo(HashSet()) { it.id }
             _likedPlaylistIds.value = likedPlaylists.mapTo(HashSet()) { it.id }
             val likedIds = likedTracks.mapTo(HashSet()) { it.id }
-            _likedTrackIds.value = likedIds
-            LikeState.seedLiked(
-                likedIds.mapTo(HashSet()) {
-                    com.music.bitchord.data.sources.SourceRegistry.trackKey(
-                        com.music.bitchord.data.sources.SourceRegistry.SOUNDCLOUD_CONFIG_ID,
-                        it,
-                    )
-                },
-            )
+            if (likedIds.isNotEmpty()) {
+                recordLikedTrackIds(likedIds)
+            }
+            if (repostFeed != null && repostFeed.tracks.isNotEmpty()) {
+                recordRepostedTrackIds(repostFeed.tracks.map { it.id })
+            }
 
             val likedSongs = likedTracks.map { it.toSong() }
             val allPlaylists = (createdPlaylists + likedPlaylists.filterNot { it.isAlbum }).distinctBy { it.id }
@@ -1077,7 +1126,9 @@ object SoundCloudRepository {
                     .toList()
                 if (parsed.isNotEmpty()) add(SongCredit("Tags", parsed))
             }
-            details.license?.takeIf { it.isNotBlank() }?.let { add(SongCredit("License", listOf(it))) }
+            details.license?.takeIf { it.isNotBlank() }?.let { raw ->
+                add(SongCredit("License", listOf(formatSoundCloudLicense(raw) ?: raw)))
+            }
         }
         return SongInfo(
             album = details.publisherMetadata?.albumTitle ?: song.albumName ?: details.labelName,

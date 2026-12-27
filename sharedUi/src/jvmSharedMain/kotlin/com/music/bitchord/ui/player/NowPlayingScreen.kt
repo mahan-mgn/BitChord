@@ -1088,6 +1088,11 @@ fun NowPlayingScreen(
         value = runCatching { PlayerPlatform.host.trackWaveform(song) }.getOrDefault(emptyList())
     }
     val scLiveComments by PlayerSettings.soundCloudLiveComments.collectAsStateWithLifecycle()
+    val scSignedIn by PlayerPlatform.host.canPostCommentsFlow.collectAsStateWithLifecycle()
+    val supportsComments = remember(song.videoId) { PlayerPlatform.host.supportsComments(song) }
+    val commentsDisabled = remember(song.videoId, supportsComments, scSignedIn) {
+        supportsComments && scSignedIn && !PlayerPlatform.host.canPostCommentsOn(song)
+    }
     var scComments by remember(song.videoId) { mutableStateOf<List<TimedCommentUi>>(emptyList()) }
     LaunchedEffect(song.videoId) {
         scComments = runCatching { PlayerPlatform.host.trackComments(song) }.getOrDefault(emptyList())
@@ -2124,7 +2129,8 @@ fun NowPlayingScreen(
                 hazeState = playerHaze,
                 onSeek = onSeek,
                 onDismiss = { showCommentsSheet = false },
-                canPostComments = PlayerPlatform.host.canPostComments,
+                canPostComments = scSignedIn && !commentsDisabled,
+                commentsDisabled = commentsDisabled,
                 onPostComment = { body, timestampMs ->
                     PlayerPlatform.host.postTrackComment(song, body, timestampMs)
                         .onSuccess { created ->
@@ -2466,6 +2472,7 @@ fun NowPlayingScreen(
                         PlayerScrubber(
                             shown = shown,
                             durationMs = durationMs,
+                            fallbackDurationText = song.durationText,
                             loading = versionAligning || audioVersionSwitching,
                             mixing = mixing && !scrub.scrubbing,
                             transitionWindow = transitionWindow
@@ -2856,12 +2863,13 @@ fun NowPlayingScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             BestPartPill(song, position, playerHaze, onSeek, overlayOpen = { overlayOpen.value })
-                                            if (scComments.isNotEmpty()) {
+                                            if (scComments.isNotEmpty() || supportsComments) {
                                                 CommentsPill(
                                                     count = scComments.size,
                                                     hazeState = playerHaze,
                                                     onClick = { showCommentsSheet = true },
                                                     overlayOpen = { overlayOpen.value },
+                                                    showWhenEmpty = supportsComments,
                                                 )
                                             }
                                         }
@@ -2920,6 +2928,7 @@ fun NowPlayingScreen(
                                 PlayerScrubber(
                                     shown = shown,
                                     durationMs = durationMs,
+                                    fallbackDurationText = song.durationText,
                                     loading = versionAligning || audioVersionSwitching,
                                     mixing = mixing && !scrub.scrubbing,
                                     transitionWindow = transitionWindow
@@ -4420,12 +4429,13 @@ fun NowPlayingScreen(
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 BestPartPill(song, position, playerHaze, onSeek, overlayOpen = { overlayOpen.value })
-                                                if (scComments.isNotEmpty()) {
+                                                if (scComments.isNotEmpty() || supportsComments) {
                                                     CommentsPill(
                                                         count = scComments.size,
                                                         hazeState = playerHaze,
                                                         onClick = { showCommentsSheet = true },
                                                         overlayOpen = { overlayOpen.value },
+                                                        showWhenEmpty = supportsComments,
                                                     )
                                                 }
                                             }
@@ -5003,6 +5013,7 @@ fun NowPlayingScreen(
                     PlayerScrubber(
                         shown = shown,
                         durationMs = durationMs,
+                        fallbackDurationText = song.durationText,
                         loading = versionSwitching,
                         mixing = mixing && !scrub.scrubbing,
                         // Hidden while scrubbing: the planner is still describing

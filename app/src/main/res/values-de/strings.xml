@@ -1783,6 +1783,7 @@
     <string name="soundcloud_library_subtitle">Entdecke Playlists und deine SoundCloud-Likes</string>
     <string name="soundcloud_empty_tracks">Diese SoundCloud-Playlist enthält keine Titel</string>
     <string name="soundcloud_mismatch_warning">SoundCloud-Uploads als Ersatz für YouTube Music-Titel nutzen, wenn verfügbar. Direkte SoundCloud-Suche spielt immer über SoundCloud.</string>
+    <string name="soundcloud_liked">Gefällt mir</string>
     <string name="soundcloud_repost">Reposten</string>
     <string name="soundcloud_reposted">Repostet</string>
     <string name="soundcloud_repost_added">Auf SoundCloud repostet</string>

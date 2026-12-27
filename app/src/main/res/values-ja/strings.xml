@@ -1755,6 +1755,7 @@
     <string name="soundcloud_library_subtitle">プレイリストとSoundCloudのいいねを探索</string>
     <string name="soundcloud_empty_tracks">このSoundCloudプレイリストにはトラックがありません</string>
     <string name="soundcloud_mismatch_warning">利用可能な場合、YouTube MusicのトラックをSoundCloudのアップロードで置き換えます。SoundCloudの直接検索は常にSoundCloudから再生されます。</string>
+    <string name="soundcloud_liked">いいね済み</string>
     <string name="soundcloud_repost">リポスト</string>
     <string name="soundcloud_reposted">リポスト済み</string>
     <string name="soundcloud_repost_added">SoundCloudでリポストしました</string>

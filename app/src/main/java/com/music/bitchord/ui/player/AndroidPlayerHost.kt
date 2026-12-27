@@ -43,6 +43,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
@@ -81,9 +83,16 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         return SoundCloudService.waveformSamples(trackId)
     }
 
+    private val commentsAuthScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val canPostCommentsState: StateFlow<Boolean> by lazy {
+        AppSettings.soundCloudOAuthToken
+            .map { it.isNotBlank() }
+            .stateIn(commentsAuthScope, SharingStarted.Eagerly, AppSettings.soundCloudOAuthToken.value.isNotBlank())
+    }
+
     override suspend fun trackComments(song: Song): List<TimedCommentUi> {
         val trackId = SoundCloudService.extractTrackId(song.videoId) ?: return emptyList()
-        return SoundCloudService.trackComments(trackId, limit = 60).map { c ->
+        return SoundCloudService.trackComments(trackId, limit = SoundCloudService.DEFAULT_COMMENTS_LIMIT).map { c ->
             TimedCommentUi(
                 id = c.id,
                 body = c.body,
@@ -95,8 +104,17 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         }
     }
 
+    override fun supportsComments(song: Song): Boolean =
+        SoundCloudService.isSoundCloudTrack(song.videoId)
+
     override val canPostComments: Boolean
         get() = AppSettings.soundCloudOAuthToken.value.isNotBlank()
+
+    override val canPostCommentsFlow: StateFlow<Boolean>
+        get() = canPostCommentsState
+
+    override fun canPostCommentsOn(song: Song): Boolean =
+        canPostComments && SoundCloudService.isTrackCommentable(song.videoId)
 
     override suspend fun postTrackComment(song: Song, body: String, timestampMs: Long?): Result<TimedCommentUi> =
         runCatching {

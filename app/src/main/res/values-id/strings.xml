@@ -1754,6 +1754,7 @@
     <string name="soundcloud_library_subtitle">Jelajahi playlist dan lagu yang Anda sukai di SoundCloud</string>
     <string name="soundcloud_empty_tracks">Playlist SoundCloud ini tidak memiliki lagu</string>
     <string name="soundcloud_mismatch_warning">Gunakan unggahan SoundCloud untuk menggantikan lagu YouTube Music bila tersedia. Pencarian langsung SoundCloud selalu diputar dari SoundCloud.</string>
+    <string name="soundcloud_liked">Disukai</string>
     <string name="soundcloud_repost">Repost</string>
     <string name="soundcloud_reposted">Direpost</string>
     <string name="soundcloud_repost_added">Direpost di SoundCloud</string>

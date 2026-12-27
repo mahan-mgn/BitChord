@@ -635,7 +635,8 @@ private fun BitChordApp(
     val navBarScroll = rememberFloatingTabBarScrollConnection()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val catalogSource by viewModel.catalogSource.collectAsStateWithLifecycle()
-    val isSoundCloudCatalog = catalogSource == CatalogSource.SOUNDCLOUD
+    val soundCloudEnabled by AppSettings.soundCloudEnabled.collectAsStateWithLifecycle()
+    val isSoundCloudCatalog = soundCloudEnabled && catalogSource == CatalogSource.SOUNDCLOUD
     val soundCloudOAuthToken by AppSettings.soundCloudOAuthToken.collectAsStateWithLifecycle()
     val soundCloudSignedIn = soundCloudOAuthToken.isNotBlank()
     val soundCloudSessionExpired by SoundCloudRepository.sessionExpired.collectAsStateWithLifecycle()
@@ -662,14 +663,19 @@ private fun BitChordApp(
     val soundCloudFilter by viewModel.soundCloudFilter.collectAsStateWithLifecycle()
     val soundCloudSearchLoadingMore by viewModel.soundCloudSearchLoadingMore.collectAsStateWithLifecycle()
 
-    LaunchedEffect(catalogSource, soundCloudSignedIn) {
+    LaunchedEffect(catalogSource, soundCloudSignedIn, soundCloudEnabled) {
+        if (!soundCloudEnabled && catalogSource == CatalogSource.SOUNDCLOUD) {
+            viewModel.setCatalogSource(CatalogSource.YOUTUBE_MUSIC)
+        }
         val curSearch = viewModel.searchSource.value
-        if (catalogSource == CatalogSource.SOUNDCLOUD && curSearch == SearchSource.YOUTUBE) {
+        if (!soundCloudEnabled && curSearch == SearchSource.SOUNDCLOUD) {
+            viewModel.setSearchSource(SearchSource.YOUTUBE)
+        } else if (soundCloudEnabled && catalogSource == CatalogSource.SOUNDCLOUD && curSearch == SearchSource.YOUTUBE) {
             viewModel.setSearchSource(SearchSource.SOUNDCLOUD)
         } else if (catalogSource == CatalogSource.YOUTUBE_MUSIC && curSearch == SearchSource.SOUNDCLOUD) {
             viewModel.setSearchSource(SearchSource.YOUTUBE)
         }
-        if (catalogSource == CatalogSource.SOUNDCLOUD && soundCloudSignedIn) {
+        if (soundCloudEnabled && catalogSource == CatalogSource.SOUNDCLOUD && soundCloudSignedIn) {
             viewModel.ensureSoundCloudSession()
         }
     }
@@ -3990,18 +3996,20 @@ private fun BitChordApp(
                                 )
                             } else run {
                                 val catalogSwitcher: @Composable () -> Unit = {
-                                    PillSegmentedControl(
-                                        options = listOf(
-                                            stringResource(R.string.search_source_youtube),
-                                            stringResource(R.string.soundcloud),
-                                        ),
-                                        selectedIndex = if (isSoundCloudCatalog) 1 else 0,
-                                        onSelect = { index ->
-                                            viewModel.setCatalogSource(
-                                                if (index == 1) CatalogSource.SOUNDCLOUD else CatalogSource.YOUTUBE_MUSIC,
-                                            )
-                                        },
-                                    )
+                                    if (soundCloudEnabled) {
+                                        PillSegmentedControl(
+                                            options = listOf(
+                                                stringResource(R.string.search_source_youtube),
+                                                stringResource(R.string.soundcloud),
+                                            ),
+                                            selectedIndex = if (isSoundCloudCatalog) 1 else 0,
+                                            onSelect = { index ->
+                                                viewModel.setCatalogSource(
+                                                    if (index == 1) CatalogSource.SOUNDCLOUD else CatalogSource.YOUTUBE_MUSIC,
+                                                )
+                                            },
+                                        )
+                                    }
                                 }
                                 when ((destination as? AppDestination.Tab)?.index ?: selectedTab) {
                                 TAB_HOME -> if (isSoundCloudCatalog) {
@@ -4339,15 +4347,23 @@ private fun BitChordApp(
                                     // The settings page's own two-state selector, so the
                                     // app has one look for "pick one of these".
                                     sourceSwitcher = {
+                                        val availableSources = remember(soundCloudEnabled) {
+                                            if (soundCloudEnabled) SearchSource.entries
+                                            else SearchSource.entries.filter { it != SearchSource.SOUNDCLOUD }
+                                        }
+                                        val sourceLabels = availableSources.map { src ->
+                                            when (src) {
+                                                SearchSource.YOUTUBE -> stringResource(R.string.search_source_youtube)
+                                                SearchSource.LIBRARY -> stringResource(R.string.library)
+                                                SearchSource.ADDONS -> stringResource(R.string.search_source_addons)
+                                                SearchSource.SOUNDCLOUD -> stringResource(R.string.search_source_soundcloud)
+                                            }
+                                        }
+                                        val activeIdx = availableSources.indexOf(searchSource).coerceAtLeast(0)
                                         SegmentedControl(
-                                            options = listOf(
-                                                stringResource(R.string.search_source_youtube),
-                                                stringResource(R.string.library),
-                                                stringResource(R.string.search_source_addons),
-                                                stringResource(R.string.search_source_soundcloud),
-                                            ),
-                                            selectedIndex = searchSource.ordinal,
-                                            onSelect = { index -> onSearchSourceChange(SearchSource.entries[index]) },
+                                            options = sourceLabels,
+                                            selectedIndex = activeIdx,
+                                            onSelect = { index -> onSearchSourceChange(availableSources[index]) },
                                         )
                                     },
                                     searchingLibrary = searchSource == SearchSource.LIBRARY,
@@ -6960,7 +6976,7 @@ private fun BitChordApp(
                                 accountId = "soundcloud",
                                 cookie = "",
                                 name = scMe.name.ifBlank { soundCloudLabel },
-                                email = handle.ifBlank { soundCloudLabel },
+                                email = soundCloudLabel,
                                 profiles = listOf(
                                     YouTubeProfile(
                                         profileId = scMe.id,

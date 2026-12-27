@@ -72,8 +72,17 @@ interface PlayerHost {
     /** Timed listener comments when the track source supports them (e.g. SoundCloud). */
     suspend fun trackComments(song: Song): List<TimedCommentUi> = emptyList()
 
+    /** Whether [song]'s source supports viewing/posting timed comments (even when empty). */
+    fun supportsComments(song: Song): Boolean = false
+
     /** Whether posting timed comments is currently available (e.g. signed into SoundCloud). */
     val canPostComments: Boolean get() = false
+
+    /** Reactive counterpart to [canPostComments] for Compose UI. */
+    val canPostCommentsFlow: StateFlow<Boolean> get() = DefaultCanPostCommentsFlow
+
+    /** Whether posting comments is allowed specifically on [song] (checks track commentable flag). */
+    fun canPostCommentsOn(song: Song): Boolean = canPostComments
 
     /** Posts a timed comment on the track when supported by the source. */
     suspend fun postTrackComment(song: Song, body: String, timestampMs: Long?): Result<TimedCommentUi> =
@@ -401,6 +410,7 @@ internal val PlayerSettings: PlayerSettingsSource
 
 private val defaultAutoMixArtwork: StateFlow<AutoMixArtworkPreferences> = MutableStateFlow(AutoMixArtworkPreferences())
 private val defaultSoundCloudLiveComments: StateFlow<Boolean> = MutableStateFlow(true)
+private val DefaultCanPostCommentsFlow: StateFlow<Boolean> = MutableStateFlow(false)
 
 /** The lyric offset sheet's range, in milliseconds either way. */
 const val MIN_LYRICS_OFFSET_MS = -5_000

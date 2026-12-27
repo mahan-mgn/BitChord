@@ -705,7 +705,11 @@ fun DetailScreen(
                                         SoundCloudRepository.setTrackLike(
                                             topReleaseScTrackId,
                                             topReleaseScTrackId !in scLikedIds,
-                                        )
+                                        ).onFailure { err ->
+                                            val msg = err.message?.takeIf { it.isNotBlank() }
+                                                ?: scContext.getString(R.string.failed)
+                                            Toast.makeText(scContext, msg, Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 }
                             }
@@ -1348,6 +1352,8 @@ private fun ReleaseHeader(
                     size = RELEASE_SIDE_BUTTON,
                     modifier = Modifier.weight(1f),
                 )
+                val isVirtualSoundCloud = page.browseId.startsWith(SOUNDCLOUD_PLAYLIST_PREFIX) &&
+                    page.browseId.removePrefix(SOUNDCLOUD_PLAYLIST_PREFIX) in VIRTUAL_SC_PLAYLIST_IDS
                 if (library != null) {
                     CircleIconButton(
                         // A tick, not a filled-in plus: the pair reads as
@@ -1362,7 +1368,7 @@ private fun ReleaseHeader(
                         haptic = if (library.saved) Haptic.ToggleOff else Haptic.ToggleOn,
                         size = RELEASE_SIDE_BUTTON,
                     )
-                } else {
+                } else if (!isVirtualSoundCloud) {
                     // Shown but greyed out for a guest, rather than leaving a
                     // hole beside Play.
                     CircleIconButton(
@@ -2820,7 +2826,7 @@ private fun SoundCloudQuickTrackActions(
         ) {
             Icon(
                 imageVector = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = stringResource(R.string.like),
+                contentDescription = stringResource(if (liked) R.string.soundcloud_liked else R.string.like),
                 tint = if (liked) SOUNDCLOUD_ORANGE else inactiveColor.copy(alpha = 0.45f),
                 modifier = Modifier.size(16.dp),
             )
@@ -2905,16 +2911,26 @@ private fun DetailPage.headerLines(trackCount: Int, playtime: String? = null): P
         LocalGroups.isDirectory(browseId) -> stringResource(R.string.folder)
         else -> null
     }
+    val repostedAlbumCount = if (browseId == "${SOUNDCLOUD_PLAYLIST_PREFIX}reposts") {
+        sections.filter { it.title.contains("Album", ignoreCase = true) }.sumOf { it.items.size }
+    } else 0
+    val repostedPlaylistCount = if (browseId == "${SOUNDCLOUD_PLAYLIST_PREFIX}reposts") {
+        sections.filter { it.title.contains("Playlist", ignoreCase = true) }.sumOf { it.items.size }
+    } else 0
     val meta = listOfNotNull(
         (kind ?: localKind ?: type.localizedLabel())?.capitalizeWords(),
         year,
         trackCount.takeIf { it > 0 }?.let {
             pluralStringResource(R.plurals.track_count_plural, it, it).capitalizeWords()
         },
+        repostedAlbumCount.takeIf { it > 0 }?.let { if (it == 1) "1 Album" else "$it Albums" },
+        repostedPlaylistCount.takeIf { it > 0 }?.let { if (it == 1) "1 Playlist" else "$it Playlists" },
         playtime,
     ).joinToString(" · ")
     return credit to meta
 }
+
+private val VIRTUAL_SC_PLAYLIST_IDS = setOf("likes", "reposts", "history", "stream")
 
 /** The glyph on a release page's placeholder sleeve: what kind of thing has no cover. */
 private fun DetailPage.placeholderIcon(): ImageVector = deviceFolderIcon(browseId) ?: when {
